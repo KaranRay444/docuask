@@ -38,7 +38,7 @@ describe("health", () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("ok");
     expect(res.body.ai).toContain("fake provider");
-    expect(res.body.generationModel).toBe("gemini-4-hydrogen");
+    expect(res.body.generationModel).toBe("gemini-3-flash-preview");
   });
 });
 

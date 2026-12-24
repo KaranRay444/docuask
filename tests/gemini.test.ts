@@ -10,7 +10,7 @@ describe("buildInteractionsRequest", () => {
   it("builds the Interactions API request exactly as specified", () => {
     const { url, init } = buildInteractionsRequest(
       "test-key",
-      "gemini-4-hydrogen",
+      "gemini-3-flash-preview",
       "Explain how AI works in a few words",
     );
     expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/interactions");
@@ -20,7 +20,7 @@ describe("buildInteractionsRequest", () => {
       "x-goog-api-key": "test-key",
     });
     expect(JSON.parse(init.body)).toEqual({
-      model: "gemini-4-hydrogen",
+      model: "gemini-3-flash-preview",
       input: "Explain how AI works in a few words",
     });
   });
@@ -35,7 +35,7 @@ describe("parseInteractionsResponse", () => {
   it("reads text and usage from the outputs/usage shape", () => {
     const result = parseInteractionsResponse({
       id: "int_123",
-      model: "gemini-4-hydrogen",
+      model: "gemini-3-flash-preview",
       status: "completed",
       outputs: [{ type: "text", text: "Refunds take 5 to 7 business days [1]." }],
       usage: { total_input_tokens: 120, total_output_tokens: 18, total_tokens: 138 },
@@ -45,6 +45,25 @@ describe("parseInteractionsResponse", () => {
       inputTokens: 120,
       outputTokens: 18,
     });
+  });
+
+  it("reads text from model_output steps, ignoring thought steps", () => {
+    const result = parseInteractionsResponse({
+      id: "v1_abc",
+      model: "gemini-3-flash-preview",
+      status: "completed",
+      steps: [
+        { type: "thought", content: [{ type: "text", text: "internal reasoning" }] },
+        {
+          type: "model_output",
+          content: [{ type: "text", text: "Refunds take 5 working days [1]." }],
+        },
+      ],
+      usage: { total_input_tokens: 90, total_output_tokens: 12 },
+    });
+    expect(result.text).toBe("Refunds take 5 working days [1].");
+    expect(result.inputTokens).toBe(90);
+    expect(result.outputTokens).toBe(12);
   });
 
   it("accepts an output_text convenience field", () => {
@@ -79,13 +98,13 @@ describe("GeminiGenerationProvider", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
     );
-    const provider = new GeminiGenerationProvider("k", "gemini-4-hydrogen", fetchFn as never);
+    const provider = new GeminiGenerationProvider("k", "gemini-3-flash-preview", fetchFn as never);
     const result = await provider.generate("prompt text");
     expect(result.text).toBe("answer");
     const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("/v1beta/interactions");
     expect(JSON.parse(init.body as string)).toEqual({
-      model: "gemini-4-hydrogen",
+      model: "gemini-3-flash-preview",
       input: "prompt text",
     });
   });

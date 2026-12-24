@@ -42,6 +42,10 @@ export function buildInteractionsRequest(
 
 interface InteractionsResponseShape {
   output_text?: unknown;
+  steps?: {
+    type?: unknown;
+    content?: { type?: unknown; text?: unknown }[];
+  }[];
   outputs?: { type?: unknown; text?: unknown }[];
   output?: { type?: unknown; text?: unknown }[];
   candidates?: { content?: { parts?: { text?: unknown }[] } }[];
@@ -66,12 +70,25 @@ function textFromOutputs(items: { text?: unknown }[] | undefined): string {
     .trim();
 }
 
+function textFromSteps(steps: InteractionsResponseShape["steps"]): string {
+  if (!Array.isArray(steps)) return "";
+  return steps
+    .filter((step) => step?.type === "model_output")
+    .flatMap((step) => (Array.isArray(step.content) ? step.content : []))
+    .filter((item) => item?.type === "text" && typeof item.text === "string")
+    .map((item) => item.text as string)
+    .join("")
+    .trim();
+}
+
 /**
- * Defensive response parsing. The Interactions API returns generated text
- * under `outputs[]` (items with a `text` field) and token counts under
- * `usage`. We also accept an `output_text` convenience field and the older
- * generateContent `candidates` shape, so a response-format change degrades
- * to a clear error instead of a crash or an empty answer.
+ * Defensive response parsing. The Interactions API returns the turn as a
+ * `steps[]` timeline; generated text lives in `model_output` steps under
+ * `content[]` items of type `text` (thought steps are ignored), with token
+ * counts under `usage`. We also accept an `output_text` convenience field,
+ * an `outputs[]` list, and the older generateContent `candidates` shape, so
+ * a response-format change degrades to a clear error instead of a crash or
+ * an empty answer.
  */
 export function parseInteractionsResponse(data: unknown): GenerationResult {
   if (!data || typeof data !== "object") {
@@ -81,6 +98,7 @@ export function parseInteractionsResponse(data: unknown): GenerationResult {
 
   let text = "";
   if (typeof body.output_text === "string") text = body.output_text.trim();
+  if (!text) text = textFromSteps(body.steps);
   if (!text) text = textFromOutputs(body.outputs);
   if (!text) text = textFromOutputs(body.output);
   if (!text && Array.isArray(body.candidates)) {

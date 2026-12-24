@@ -51,7 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     geminiApiKey: env.GEMINI_API_KEY?.trim() || null,
     geminiEmbeddingModel: env.GEMINI_EMBEDDING_MODEL?.trim() || "gemini-embedding-001",
     geminiModel:
-      env.GEMINI_MODEL?.trim() || env.GEMINI_GENERATION_MODEL?.trim() || "gemini-4-hydrogen",
+      env.GEMINI_MODEL?.trim() || env.GEMINI_GENERATION_MODEL?.trim() || "gemini-3-flash-preview",
     embeddingDimensions: intFromEnv(env, "EMBEDDING_DIMENSIONS", 768),
     chunkSizeChars,
     chunkOverlapChars,
