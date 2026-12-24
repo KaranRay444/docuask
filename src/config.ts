@@ -49,7 +49,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     jwtSecret: env.JWT_SECRET?.trim() || "dev-only-secret-change-me",
     jwtExpiresIn: env.JWT_EXPIRES_IN?.trim() || "7d",
     geminiApiKey: env.GEMINI_API_KEY?.trim() || null,
-    geminiEmbeddingModel: env.GEMINI_EMBEDDING_MODEL?.trim() || "text-embedding-004",
+    geminiEmbeddingModel: env.GEMINI_EMBEDDING_MODEL?.trim() || "gemini-embedding-001",
     geminiModel:
       env.GEMINI_MODEL?.trim() || env.GEMINI_GENERATION_MODEL?.trim() || "gemini-4-hydrogen",
     embeddingDimensions: intFromEnv(env, "EMBEDDING_DIMENSIONS", 768),

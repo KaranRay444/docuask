@@ -73,6 +73,8 @@ describe("demo mode", () => {
     });
     const app = createApp({ cfg });
     const health = await request(app).get("/health");
-    expect(health.body.database).toBe("configured");
+    // Health now really pings the database; the fake URL is unreachable,
+    // so it reports configured-but-unreachable instead of connected.
+    expect(health.body.database).toContain("configured");
   });
 });

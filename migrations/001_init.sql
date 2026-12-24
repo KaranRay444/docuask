@@ -2,7 +2,7 @@
 -- Requires PostgreSQL with the pgvector extension available
 -- (Neon supports it: CREATE EXTENSION vector works out of the box).
 -- Embedding dimension must match EMBEDDING_DIMENSIONS (default 768,
--- text-embedding-004). Changing the embedding model later means a new
+-- gemini-embedding-001). Changing the embedding model later means a new
 -- migration plus re-embedding every chunk.
 
 CREATE EXTENSION IF NOT EXISTS vector;

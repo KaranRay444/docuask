@@ -133,7 +133,7 @@ including cosine ranking); data is lost on restart. It only activates when
 | `JWT_EXPIRES_IN` | `7d` | Token lifetime |
 | `GEMINI_API_KEY` | — | Gemini API key. Deployment environment only; never commit it |
 | `GEMINI_MODEL` | `gemini-4-hydrogen` | Generation model (Interactions API); change without code edits |
-| `GEMINI_EMBEDDING_MODEL` | `text-embedding-004` | Embedding model |
+| `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | Embedding model |
 | `EMBEDDING_DIMENSIONS` | `768` | Must match the `vector(n)` column in the migration |
 | `CHUNK_SIZE_CHARS` | `1200` | Target chunk size |
 | `CHUNK_OVERLAP_CHARS` | `200` | Overlap carried between chunks |

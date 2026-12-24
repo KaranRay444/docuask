@@ -2,6 +2,7 @@ import path from "node:path";
 import cors from "cors";
 import express, { type Express } from "express";
 import { config as defaultConfig, type AppConfig } from "./config";
+import { pingDatabase } from "./db";
 import { errorHandler } from "./errors";
 import { createProviders, type AiProviders } from "./providers";
 import { InMemoryRepositories, PgRepositories, type Repositories } from "./repositories";
@@ -34,14 +35,25 @@ export function createApp(deps: AppDeps = {}): Express {
   app.use(cors());
   app.use(express.json({ limit: "1mb" }));
 
-  app.get("/health", (_req, res) => {
+  app.get("/health", async (_req, res) => {
+    // Real check, not just env presence: pingDatabase also ensures the
+    // idempotent schema, so a green health means tables exist and answer.
+    let database: string;
+    let status = "ok";
+    if (cfg.databaseUrl) {
+      try {
+        await pingDatabase(cfg.databaseUrl);
+        database = "connected";
+      } catch {
+        database = "configured (unreachable)";
+        status = "degraded";
+      }
+    } else {
+      database = demoMode ? "in-memory (demo mode)" : "not configured";
+    }
     res.json({
-      status: "ok",
-      database: cfg.databaseUrl
-        ? "configured"
-        : demoMode
-          ? "in-memory (demo mode)"
-          : "not configured",
+      status,
+      database,
       ai: providers.live ? "live" : "fake provider (no GEMINI_API_KEY)",
       generationModel: cfg.geminiModel,
       embeddingModel: cfg.geminiEmbeddingModel,
