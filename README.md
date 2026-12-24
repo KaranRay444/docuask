@@ -64,34 +64,61 @@ Authenticated routes need `Authorization: Bearer <token>`.
 | POST | `/api/auth/signup` | Create account + workspace, returns JWT |
 | POST | `/api/auth/login` | Log in, returns JWT |
 | POST | `/api/documents` | Upload a PDF (multipart field `file`), ingests it |
+| POST | `/api/documents/sample` | Add the built-in sample handbook (idempotent per workspace) |
 | GET | `/api/documents` | List workspace documents |
 | GET | `/api/documents/:id` | One document (status, pages, chunks) |
 | DELETE | `/api/documents/:id` | Delete document and its chunks |
 | POST | `/api/ask` | `{ "question": "..." }` -> answer + citations |
-| GET | `/api/ask/usage` | Today's ask calls and token usage for the workspace |
+| GET | `/api/ask/usage` | Today's usage, configured limits, and document counts |
+| PATCH | `/api/auth/workspace` | Rename the workspace |
+| DELETE | `/api/auth/me` | Delete account + workspace + documents (password-confirmed) |
 
 Document status moves `uploaded -> processing -> ready` (or `failed` with an
 error message). Ingestion currently runs inside the upload request —
 embedding is one batched API call, so this takes seconds — and the status
-model already supports moving it to a background queue later.
+model already supports moving it to a background queue later. Failed uploads
+(corrupt, password-protected, scanned/empty, over the page limit) stay in the
+document list as `failed` with the reason, and oversize files get a clean
+`413` instead of a server error. Limits: 10 MB and 100 pages per PDF, 50
+documents per workspace by default (all env-tunable, shown in the UI).
+
+### Sample handbook (one-click demo)
+
+A new workspace does not need a PDF handy: **Add sample handbook** ingests a
+bundled five-page fictional restaurant operations handbook (hours, menu
+pricing, refunds, delivery, staff policies) through the same
+chunk → embed → store pipeline as an upload, so citations point at real
+pages. It is idempotent per workspace (re-adding returns the existing copy),
+labelled `Sample`, deletable like any document, and ships with suggested
+questions so the first cited answer is under a minute away.
 
 ## Web UI
 
 The same server hosts a dependency-free web UI (`public/`: one HTML shell,
 one stylesheet, one vanilla-JS SPA with hash routing — no build step):
 
+- **Landing** (`#/`) — value proposition, how it works, an illustrative cited
+  answer from the sample handbook, feature/limit summary and sample CTA.
 - **Auth** (`#/login`, `#/signup`) — wired to the JWT endpoints; the session
   (token, user, workspace) is kept in `localStorage`, expired sessions are
   bounced back to login, and logged-out users cannot reach app views.
-- **Documents** (`#/documents`) — drag-and-drop or click-to-browse PDF
-  upload with progress, status badges that poll while a document is
-  `uploaded`/`processing`, page/section counts, delete with confirmation,
-  and a guided empty state (upload → ready → ask).
+- **Documents** (`#/documents`) — one-click sample handbook card, drag-and-drop
+  or click-to-browse PDF upload with progress and stated limits, workspace
+  stats (documents/ready/pages/sections), name filter, status badges that poll
+  while a document is `uploaded`/`processing`, size/page/section metadata,
+  failed documents with the reason and retry guidance, delete with
+  confirmation, and a guided empty state.
 - **Ask** (`#/ask`) — chat view with example questions, a typing indicator,
   answers whose `[n]` markers and source chips open the exact cited snippet
   (document + page), a distinct "Not in your documents" state for refusals,
-  and a questions-today counter from the usage endpoint. With no ready
-  documents the composer is disabled and the user is sent to upload first.
+  a questions-today counter from the usage endpoint, copy-answer, chat
+  history kept for the browser session with a clear-chat action, and
+  sample-aware suggested questions when the handbook is present. With no
+  ready documents the composer is disabled and the user can add the sample
+  or upload first.
+- **Settings** (`#/settings`) — rename the workspace, today's usage (questions
+  and tokens), document counts, all configured limits, and password-confirmed
+  account deletion (cascades to workspace, documents and chunks).
 
 The UI never fabricates answers: it renders exactly what `/api/ask`
 returns. When the server runs the fake provider (no `GEMINI_API_KEY`),
@@ -142,6 +169,8 @@ including cosine ranking); data is lost on restart. It only activates when
 | `ASK_RATE_LIMIT_PER_MINUTE` | `20` | Per-workspace ask rate limit |
 | `MAX_QUESTION_CHARS` | `500` | Maximum question length |
 | `MAX_UPLOAD_MB` | `10` | Maximum PDF size |
+| `MAX_PDF_PAGES` | `100` | Maximum pages per PDF |
+| `MAX_DOCUMENTS_PER_WORKSPACE` | `50` | Maximum documents per workspace |
 | `DOCUASK_DEMO_MODE` | — | `1` = in-memory data for local UI demo (only without `DATABASE_URL`) |
 
 Generation calls the Interactions API
@@ -154,16 +183,19 @@ never echoed back to clients.
 ## Tests and eval
 
 ```bash
-npm test          # 47 tests, no database or API key needed
+npm test          # 67 tests, no database or API key needed
 npm run eval      # retrieval eval over the sample corpus
 ```
 
 Tests cover chunking, prompt grounding, citation formatting, the rate
 limiter, Interactions API request construction and response parsing (mocked
 fetch), tenant isolation (SQL builders, in-memory repository, and full HTTP
-flow), auth, PDF upload ingestion, the no-context refusal, rate limiting,
-static UI serving with SPA fallback (API misses stay JSON 404s), and demo
-mode wiring. The repository interface has an in-memory implementation with the
+flow), auth, PDF upload ingestion, the sample handbook flow (add, idempotency,
+cited answer, refusal, delete/re-add), ingestion errors (corrupt, renamed
+non-PDF, empty/scanned, password-protected message mapping), size/page/document
+limits, usage+limits reporting, workspace rename and account deletion, the
+no-context refusal, rate limiting, landing/settings UI markers, static UI
+serving with SPA fallback (API misses stay JSON 404s), and demo mode wiring. The repository interface has an in-memory implementation with the
 same semantics as Postgres — including cosine ranking — so the HTTP surface
 is tested end to end offline.
 

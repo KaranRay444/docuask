@@ -39,8 +39,30 @@ export function askRouter(
 
   router.get("/usage", async (req, res, next) => {
     try {
-      const usage = await repos.getUsageToday(req.auth!.workspaceId);
-      res.json({ usage });
+      const workspaceId = req.auth!.workspaceId;
+      const [usage, documents] = await Promise.all([
+        repos.getUsageToday(workspaceId),
+        repos.listDocuments(workspaceId),
+      ]);
+      res.json({
+        usage,
+        limits: {
+          askRateLimitPerMinute: cfg.askRateLimitPerMinute,
+          maxQuestionChars: cfg.maxQuestionChars,
+          maxUploadBytes: cfg.maxUploadBytes,
+          maxUploadMb: Math.round(cfg.maxUploadBytes / (1024 * 1024)),
+          maxPdfPages: cfg.maxPdfPages,
+          maxDocumentsPerWorkspace: cfg.maxDocumentsPerWorkspace,
+        },
+        documents: {
+          total: documents.length,
+          ready: documents.filter((d) => d.status === "ready").length,
+          processing: documents.filter((d) => d.status === "processing" || d.status === "uploaded").length,
+          failed: documents.filter((d) => d.status === "failed").length,
+          pages: documents.reduce((sum, d) => sum + (d.pageCount ?? 0), 0),
+          sections: documents.reduce((sum, d) => sum + d.chunkCount, 0),
+        },
+      });
     } catch (err) {
       next(err);
     }

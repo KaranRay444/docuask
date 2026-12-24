@@ -26,6 +26,8 @@ export interface WorkspaceRecord {
   name: string;
 }
 
+export type DocumentSource = "upload" | "sample";
+
 export interface DocumentRecord {
   id: string;
   workspaceId: string;
@@ -34,7 +36,14 @@ export interface DocumentRecord {
   pageCount: number | null;
   chunkCount: number;
   error: string | null;
+  sizeBytes: number | null;
+  source: DocumentSource;
   createdAt: string;
+}
+
+export interface CreateDocumentOptions {
+  sizeBytes?: number | null;
+  source?: DocumentSource;
 }
 
 export interface ChunkInsert {
@@ -56,8 +65,10 @@ export interface Repositories {
   createUserWithWorkspace(email: string, passwordHash: string, workspaceName: string): Promise<{ user: UserRecord; workspace: WorkspaceRecord }>;
   findUserByEmail(email: string): Promise<UserRecord | null>;
   findWorkspaceByOwner(ownerId: string): Promise<WorkspaceRecord | null>;
+  renameWorkspace(ownerId: string, name: string): Promise<WorkspaceRecord | null>;
+  deleteUser(userId: string): Promise<boolean>;
 
-  createDocument(workspaceId: string, name: string): Promise<DocumentRecord>;
+  createDocument(workspaceId: string, name: string, options?: CreateDocumentOptions): Promise<DocumentRecord>;
   listDocuments(workspaceId: string): Promise<DocumentRecord[]>;
   getDocument(workspaceId: string, documentId: string): Promise<DocumentRecord | null>;
   updateDocumentStatus(
@@ -98,7 +109,7 @@ export function buildChunkSearchQuery(workspaceId: string, embedding: number[], 
 
 export function buildListDocumentsQuery(workspaceId: string) {
   return {
-    text: `SELECT id, workspace_id, name, status, page_count, chunk_count, error, created_at
+    text: `SELECT id, workspace_id, name, status, page_count, chunk_count, error, size_bytes, source, created_at
            FROM documents WHERE workspace_id = $1 ORDER BY created_at DESC`,
     params: [workspaceId] as unknown[],
   };
@@ -106,7 +117,7 @@ export function buildListDocumentsQuery(workspaceId: string) {
 
 export function buildGetDocumentQuery(workspaceId: string, documentId: string) {
   return {
-    text: `SELECT id, workspace_id, name, status, page_count, chunk_count, error, created_at
+    text: `SELECT id, workspace_id, name, status, page_count, chunk_count, error, size_bytes, source, created_at
            FROM documents WHERE workspace_id = $1 AND id = $2`,
     params: [workspaceId, documentId] as unknown[],
   };
@@ -131,6 +142,8 @@ interface DocumentRow {
   page_count: number | null;
   chunk_count: number;
   error: string | null;
+  size_bytes: string | number | null;
+  source: DocumentSource | null;
   created_at: Date | string;
 }
 
@@ -143,6 +156,8 @@ function mapDocument(row: DocumentRow): DocumentRecord {
     pageCount: row.page_count,
     chunkCount: row.chunk_count,
     error: row.error,
+    sizeBytes: row.size_bytes === null || row.size_bytes === undefined ? null : Number(row.size_bytes),
+    source: row.source === "sample" ? "sample" : "upload",
     createdAt: new Date(row.created_at).toISOString(),
   };
 }
@@ -187,11 +202,32 @@ export class PgRepositories implements Repositories {
     return row ? { id: row.id, ownerId: row.owner_id, name: row.name } : null;
   }
 
-  async createDocument(workspaceId: string, name: string): Promise<DocumentRecord> {
+  async renameWorkspace(ownerId: string, name: string): Promise<WorkspaceRecord | null> {
+    const rows = await query<{ id: string; owner_id: string; name: string }>(
+      `UPDATE workspaces SET name = $2
+       WHERE id = (SELECT id FROM workspaces WHERE owner_id = $1 ORDER BY created_at LIMIT 1)
+       RETURNING id, owner_id, name`,
+      [ownerId, name],
+    );
+    const row = rows[0];
+    return row ? { id: row.id, ownerId: row.owner_id, name: row.name } : null;
+  }
+
+  async deleteUser(userId: string): Promise<boolean> {
+    // Cascades: workspaces -> documents/chunks/usage (FK ON DELETE CASCADE).
+    const rows = await query<{ id: string }>(`DELETE FROM users WHERE id = $1 RETURNING id`, [userId]);
+    return rows.length > 0;
+  }
+
+  async createDocument(
+    workspaceId: string,
+    name: string,
+    options: CreateDocumentOptions = {},
+  ): Promise<DocumentRecord> {
     const rows = await query<DocumentRow>(
-      `INSERT INTO documents (workspace_id, name) VALUES ($1, $2)
-       RETURNING id, workspace_id, name, status, page_count, chunk_count, error, created_at`,
-      [workspaceId, name],
+      `INSERT INTO documents (workspace_id, name, size_bytes, source) VALUES ($1, $2, $3, $4)
+       RETURNING id, workspace_id, name, status, page_count, chunk_count, error, size_bytes, source, created_at`,
+      [workspaceId, name, options.sizeBytes ?? null, options.source ?? "upload"],
     );
     return mapDocument(rows[0]);
   }
@@ -364,7 +400,34 @@ export class InMemoryRepositories implements Repositories {
     return this.workspaces.find((w) => w.ownerId === ownerId) ?? null;
   }
 
-  async createDocument(workspaceId: string, name: string): Promise<DocumentRecord> {
+  async renameWorkspace(ownerId: string, name: string): Promise<WorkspaceRecord | null> {
+    const workspace = this.workspaces.find((w) => w.ownerId === ownerId);
+    if (!workspace) return null;
+    workspace.name = name;
+    return { ...workspace };
+  }
+
+  async deleteUser(userId: string): Promise<boolean> {
+    const before = this.users.length;
+    const workspaceIds = new Set(
+      this.workspaces.filter((w) => w.ownerId === userId).map((w) => w.id),
+    );
+    this.users = this.users.filter((u) => u.id !== userId);
+    if (this.users.length === before) return false;
+    this.workspaces = this.workspaces.filter((w) => w.ownerId !== userId);
+    this.documents = this.documents.filter((d) => !workspaceIds.has(d.workspaceId));
+    this.chunks = this.chunks.filter((c) => !workspaceIds.has(c.workspaceId));
+    for (const key of [...this.usage.keys()]) {
+      if (workspaceIds.has(key.split(":")[0])) this.usage.delete(key);
+    }
+    return true;
+  }
+
+  async createDocument(
+    workspaceId: string,
+    name: string,
+    options: CreateDocumentOptions = {},
+  ): Promise<DocumentRecord> {
     const doc: DocumentRecord = {
       id: randomUUID(),
       workspaceId,
@@ -373,6 +436,8 @@ export class InMemoryRepositories implements Repositories {
       pageCount: null,
       chunkCount: 0,
       error: null,
+      sizeBytes: options.sizeBytes ?? null,
+      source: options.source ?? "upload",
       createdAt: new Date().toISOString(),
     };
     this.documents.push(doc);

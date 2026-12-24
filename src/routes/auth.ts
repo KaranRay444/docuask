@@ -2,7 +2,8 @@ import { Router } from "express";
 import { z } from "zod";
 import type { AppConfig } from "../config";
 import type { Repositories } from "../repositories";
-import { login, signup } from "../services/auth";
+import { requireAuth } from "../middleware/auth";
+import { deleteAccount, login, signup } from "../services/auth";
 
 const signupSchema = z.object({
   email: z.string().email().max(254),
@@ -33,6 +34,27 @@ export function authRouter(repos: Repositories, cfg: AppConfig): Router {
       const body = loginSchema.parse(req.body);
       const result = await login(repos, cfg, body.email, body.password);
       res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch("/workspace", requireAuth(cfg), async (req, res, next) => {
+    try {
+      const { name } = z.object({ name: z.string().trim().min(1).max(80) }).parse(req.body);
+      const workspace = await repos.renameWorkspace(req.auth!.userId, name);
+      if (!workspace) throw new Error("Workspace not found");
+      res.json({ workspace: { id: workspace.id, name: workspace.name } });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete("/me", requireAuth(cfg), async (req, res, next) => {
+    try {
+      const { password } = z.object({ password: z.string().min(1).max(128) }).parse(req.body);
+      await deleteAccount(repos, req.auth!.userId, req.auth!.email, password);
+      res.status(204).send();
     } catch (err) {
       next(err);
     }

@@ -8,6 +8,25 @@ const toastEl = document.getElementById("toast");
 const SESSION_KEY = "docuask.session";
 const MAX_QUESTION_CHARS = 500;
 const REFUSAL_TEXT = "This is not covered in the uploaded documents.";
+const SAMPLE_QUESTIONS = [
+  "What time does the kitchen take the last order?",
+  "How much is the family combo for four, and what does it include?",
+  "What is the refund policy for a wrong or cold dish?",
+  "How many days of paid leave do full-time staff get?",
+  "Is home delivery free, and above what order value?",
+];
+const GENERIC_QUESTIONS = [
+  "What is the refund policy?",
+  "What are the opening hours?",
+  "How do I escalate a complaint?",
+];
+
+function formatBytes(bytes) {
+  if (!bytes && bytes !== 0) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 let session = loadSession();
 let health = null; // /health payload, fetched once per load
@@ -92,15 +111,164 @@ const brand = `<span class="brand">${brandMark}DocuAsk</span>`;
 function route() {
   clearInterval(pollTimer);
   pollTimer = null;
-  const hash = location.hash || "#/ask";
+  const hash = location.hash || "#/";
+  if (["#how", "#features", "#sample"].includes(hash)) {
+    const target = document.getElementById(hash.slice(1));
+    if (target) { target.scrollIntoView({ behavior: "smooth" }); return; }
+    renderLanding().then(() =>
+      document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: "smooth" }));
+    return;
+  }
+  if (hash === "#/" || hash === "#" || hash === "") return renderLanding();
   if (!session) {
     if (hash === "#/signup") return renderSignup();
     return renderLogin();
   }
   if (hash === "#/documents") return renderDocuments();
-  return renderAsk(); // default + #/ask; logged-in users skip auth pages
+  if (hash === "#/settings") return renderSettings();
+  if (hash === "#/login" || hash === "#/signup") { location.hash = "#/ask"; return; }
+  return renderAsk();
 }
 window.addEventListener("hashchange", route);
+
+
+/* ------------------------------------------------------------------ */
+/* Landing page                                                        */
+/* ------------------------------------------------------------------ */
+async function renderLanding() {
+  await loadHealth();
+  const limits = health?.limits || {};
+  const maxMb = limits.maxUploadMb || 10;
+  const maxPages = limits.maxPdfPages || 100;
+  const cta = session
+    ? `<a class="btn btn-primary btn-lg" href="#/ask">Open your workspace</a>
+       <a class="btn btn-ghost btn-lg" href="#/documents">Your documents</a>`
+    : `<a class="btn btn-primary btn-lg" href="#/signup">Try it with the sample handbook</a>
+       <a class="btn btn-ghost btn-lg" href="#/login">Log in</a>`;
+  root.innerHTML = `
+  <div class="landing">
+    <header class="landing-nav">
+      <a href="#/" class="brand-link">${brand}</a>
+      <nav class="landing-links">
+        <a href="#how">How it works</a><a href="#features">Features</a><a href="#sample">Sample</a>
+      </nav>
+      <div class="landing-nav-cta">
+        ${session ? `<a class="btn btn-primary" href="#/ask">Open workspace</a>`
+                  : `<a class="btn btn-ghost" href="#/login">Log in</a><a class="btn btn-primary" href="#/signup">Get started</a>`}
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Grounded answers · Page-level citations · Honest refusals</p>
+        <h1>Your documents already have the answers. Ask them.</h1>
+        <p class="hero-lede">Upload your policies, menus, SOPs and manuals as PDFs. DocuAsk answers
+        in plain language using <strong>only</strong> those documents — and shows the exact
+        document, page and snippet behind every answer, so anyone can check it in seconds.</p>
+        <div class="hero-ctas">${cta}</div>
+        <p class="hero-fine">No PDF handy? A sample restaurant handbook is built in — add it in one
+        click after signup and ask your first cited question in under a minute.</p>
+      </div>
+      <div class="hero-demo" aria-label="Example answer with citations">
+        <div class="demo-q">“What time does the kitchen take the last order?”</div>
+        <div class="answer-card demo-card">
+          <div class="answer-text">The kitchen takes its last order at <strong>10:30 pm</strong>,
+          and the restaurant closes at 11:00 pm.<button type="button" class="ref" title="Source 1">1</button></div>
+          <div class="citations">
+            <div class="citations-label">Sources</div>
+            <div class="citation-chips">
+              <span class="citation-chip static"><span class="chip-ref">1</span>
+              <span class="chip-doc">Sample — Restaurant Operations Handbook.pdf</span>
+              <span class="chip-page">p. 1</span></span>
+            </div>
+            <div class="snippet-panel visible">
+              <div class="snip-head">Sample handbook <span>· page 1</span></div>
+              <div class="snip-body">“…open every day from 11:00 am to 11:00 pm. The kitchen takes
+              its last order at 10:30 pm…”</div>
+            </div>
+          </div>
+        </div>
+        <p class="demo-caption">Illustrative example from the built-in sample handbook.</p>
+      </div>
+    </section>
+
+    <section class="landing-section" id="how">
+      <h2>How it works</h2>
+      <div class="how-grid">
+        <div class="how-card"><div class="step-num">1</div><h3>Upload a PDF</h3>
+          <p>Policies, menus, SOPs, manuals — up to ${maxMb} MB and ${maxPages} pages each.
+          Text is extracted page by page and indexed for search.</p></div>
+        <div class="how-card"><div class="step-num">2</div><h3>Ask in plain language</h3>
+          <p>DocuAsk retrieves the most relevant sections from <em>your workspace only</em>
+          and answers from those sections, nothing else.</p></div>
+        <div class="how-card"><div class="step-num">3</div><h3>Check the citation</h3>
+          <p>Every answer carries source chips with document and page. Click one to see the
+          exact text the answer came from.</p></div>
+      </div>
+    </section>
+
+    <section class="landing-section" id="features">
+      <h2>Built to not make things up</h2>
+      <div class="feature-grid">
+        <div class="feature-card"><h3>Grounded, not guessed</h3>
+          <p>The model is restricted to retrieved context from your documents. No outside
+          knowledge, no plausible-sounding invention.</p></div>
+        <div class="feature-card"><h3>Honest refusals</h3>
+          <p>When your documents don't cover a question, DocuAsk says “Not in your documents”
+          instead of guessing — and doesn't spend a model call doing it.</p></div>
+        <div class="feature-card"><h3>Private workspaces</h3>
+          <p>Documents, search and usage are scoped to your workspace at the data layer.
+          Nothing is shared across accounts.</p></div>
+        <div class="feature-card"><h3>Clear limits &amp; usage</h3>
+          <p>Upload size, page and document limits are stated up front, and your daily
+          question and token usage is visible in the workspace.</p></div>
+      </div>
+    </section>
+
+    <section class="landing-section sample-section" id="sample">
+      <div>
+        <h2>See it work in under a minute</h2>
+        <p>The built-in sample is a five-page restaurant operations handbook — hours,
+        menu pricing, refunds, delivery and staff policies. Add it to your workspace
+        with one click, then try:</p>
+        <ul class="sample-qs">${SAMPLE_QUESTIONS.slice(0, 3).map((q) => `<li>“${esc(q)}”</li>`).join("")}</ul>
+        <p>Then ask something it doesn't cover — say, quantum entanglement — and watch
+        it refuse instead of inventing an answer. Delete the sample whenever you like.</p>
+      </div>
+      <div class="sample-cta-card">
+        <h3>${session ? "Add the sample to your workspace" : "Start with the sample"}</h3>
+        <p>${session ? "One click adds the handbook; you'll land on the Ask page with questions ready."
+                     : "Create a free workspace, add the sample handbook in one click, and ask away."}</p>
+        ${session
+          ? `<button class="btn btn-primary btn-block" id="landing-sample-btn">Add sample &amp; ask</button>`
+          : `<a class="btn btn-primary btn-block" href="#/signup">Create account</a>
+             <p class="sample-cta-sub">Already have one? <a href="#/login">Log in</a></p>`}
+      </div>
+    </section>
+
+    <footer class="landing-footer">
+      <span>${brand}</span>
+      <span>Answers from your documents, with receipts.</span>
+      <span><a href="#/login">Log in</a> · <a href="#/signup">Sign up</a></span>
+    </footer>
+  </div>`;
+  document.getElementById("landing-sample-btn")?.addEventListener("click", addSampleAndAsk);
+}
+
+/** Add the sample handbook (idempotent) and jump to Ask with questions ready. */
+async function addSampleAndAsk(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = "Adding sample…"; }
+  try {
+    const result = await api("/api/documents/sample", { method: "POST", body: {} });
+    toast(result.created ? "Sample handbook added — ask it anything." : "Sample handbook is already in your workspace.");
+    sessionStorage.setItem("docuask.sampleQuestions", "1");
+    location.hash = "#/ask";
+    route();
+  } catch (err) {
+    toast(err.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = "Add sample & ask"; }
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Auth views                                                          */
@@ -110,7 +278,7 @@ function authLayout(cardHtml) {
   <div class="auth-layout">
     <aside class="auth-aside">
       <div>
-        ${brand}
+        <a href="#/" class="brand-link light">${brand}</a>
         <div style="height:64px"></div>
         <h1>Answers from your documents. With receipts.</h1>
         <p class="lede">Upload your policies, menus, SOPs and manuals. Ask in plain
@@ -128,10 +296,18 @@ function authLayout(cardHtml) {
     </aside>
     <main class="auth-main"><div class="auth-card">${cardHtml}</div></main>
   </div>`;
+  document.querySelector("[data-toggle-password]")?.addEventListener("click", (e) => {
+    const input = document.getElementById("password");
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    e.currentTarget.textContent = show ? "Hide" : "Show";
+    e.currentTarget.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  });
 }
 
 function renderLogin() {
   authLayout(`
+    <a href="#/" class="back-home">← Back to home</a>
     <span class="mobile-brand">${brand}</span>
     <h2>Welcome back</h2>
     <p class="sub">Log in to your DocuAsk workspace.</p>
@@ -143,7 +319,10 @@ function renderLogin() {
       </div>
       <div class="field">
         <label for="password">Password</label>
-        <input class="input" id="password" type="password" autocomplete="current-password" required placeholder="Your password" />
+        <div class="password-wrap">
+          <input class="input" id="password" type="password" autocomplete="current-password" required placeholder="Your password" />
+          <button type="button" class="password-toggle" data-toggle-password aria-label="Show password">Show</button>
+        </div>
       </div>
       <button class="btn btn-primary btn-block" id="submit-btn" type="submit">Log in</button>
     </form>
@@ -160,9 +339,10 @@ function renderLogin() {
 
 function renderSignup() {
   authLayout(`
+    <a href="#/" class="back-home">← Back to home</a>
     <span class="mobile-brand">${brand}</span>
     <h2>Create your workspace</h2>
-    <p class="sub">Upload your first PDF in under a minute.</p>
+    <p class="sub">Add the sample handbook in one click, or upload your first PDF — either way, under a minute.</p>
     <div class="form-error" id="form-error"></div>
     <form id="signup-form" novalidate>
       <div class="field">
@@ -176,7 +356,11 @@ function renderSignup() {
       </div>
       <div class="field">
         <label for="password">Password</label>
-        <input class="input" id="password" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters" />
+        <div class="password-wrap">
+          <input class="input" id="password" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters" />
+          <button type="button" class="password-toggle" data-toggle-password aria-label="Show password">Show</button>
+        </div>
+        <p class="hint">At least 8 characters.</p>
       </div>
       <button class="btn btn-primary btn-block" id="submit-btn" type="submit">Create account</button>
     </form>
@@ -202,6 +386,16 @@ async function submitAuth(path, body) {
     errorEl.classList.add("visible");
     return;
   }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)) {
+    errorEl.textContent = "That email address doesn't look right.";
+    errorEl.classList.add("visible");
+    return;
+  }
+  if (path.endsWith("signup") && body.password.length < 8) {
+    errorEl.textContent = "Password must be at least 8 characters.";
+    errorEl.classList.add("visible");
+    return;
+  }
   btn.disabled = true;
   btn.textContent = "Please wait…";
   try {
@@ -221,13 +415,14 @@ async function submitAuth(path, body) {
 /* App shell                                                           */
 /* ------------------------------------------------------------------ */
 const iconDocs = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 13h5M10 17h5"/></svg>`;
+const iconSettings = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3.2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></svg>`;
 const iconAsk = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a8 8 0 0 1-8 8H4l2.2-2.9A8 8 0 1 1 21 12z"/><path d="M9.5 10.5h.01M12.5 10.5h.01M15.5 10.5h.01" stroke-linecap="round" stroke-width="2.4"/></svg>`;
 
 function shell(active, mainHtml) {
   root.innerHTML = `
   <div class="shell">
     <aside class="sidebar">
-      ${brand}
+      <a href="#/" class="brand-link">${brand}</a>
       <div class="workspace-box">
         <div class="ws-label">Workspace</div>
         <div class="ws-name">${esc(session.workspace?.name || "My workspace")}</div>
@@ -236,6 +431,7 @@ function shell(active, mainHtml) {
       <nav class="nav">
         <a href="#/documents" class="${active === "documents" ? "active" : ""}">${iconDocs}Documents</a>
         <a href="#/ask" class="${active === "ask" ? "active" : ""}">${iconAsk}Ask</a>
+        <a href="#/settings" class="${active === "settings" ? "active" : ""}">${iconSettings}Settings</a>
       </nav>
       <div class="sidebar-foot">
         <div class="usage-box" id="usage-box">Questions today<br /><strong>—</strong></div>
@@ -250,7 +446,7 @@ function shell(active, mainHtml) {
   </div>`;
   document.getElementById("logout-btn").addEventListener("click", () => {
     saveSession(null);
-    location.hash = "#/login";
+    location.hash = "#/";
     route();
   });
   refreshUsage();
@@ -264,11 +460,108 @@ async function refreshUsage() {
   const box = document.getElementById("usage-box");
   if (!box) return;
   try {
-    const { usage } = await api("/api/ask/usage");
-    box.innerHTML = `Questions today<br /><strong>${esc(usage.askCalls)}</strong>`;
+    const { usage, documents } = await api("/api/ask/usage");
+    box.innerHTML = `Questions today<br /><strong>${esc(usage.askCalls)}</strong>
+      <span class="usage-sub">${esc(documents?.ready ?? 0)} ready doc${documents?.ready === 1 ? "" : "s"} ·
+      ${esc((usage.inputTokens || 0) + (usage.outputTokens || 0))} tokens</span>`;
   } catch {
     box.innerHTML = `Questions today<br /><strong>—</strong>`;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings view                                                       */
+/* ------------------------------------------------------------------ */
+async function renderSettings() {
+  shell("settings", `
+    <div class="page">
+      <div class="page-head"><h1>Settings</h1>
+      <p>Workspace details, usage and limits for this account.</p></div>
+      <div id="settings-area"><p style="color:var(--muted)">Loading…</p></div>
+    </div>`);
+  const area = document.getElementById("settings-area");
+  let data;
+  try {
+    data = await api("/api/ask/usage");
+  } catch (err) {
+    area.innerHTML = `<div class="empty-state"><h3>Couldn't load settings</h3><p>${esc(err.message)}</p></div>`;
+    return;
+  }
+  const { usage, limits, documents } = data;
+  const row = (k, v) => `<div class="kv-row"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`;
+  area.innerHTML = `
+    <section class="settings-card">
+      <h2>Workspace</h2>
+      <form id="rename-form" class="rename-form">
+        <div class="field" style="flex:1;margin:0">
+          <label for="ws-name">Workspace name</label>
+          <input class="input" id="ws-name" maxlength="80" value="${esc(session.workspace?.name || "")}" />
+        </div>
+        <button class="btn btn-primary" type="submit">Save</button>
+      </form>
+      <p class="settings-sub">Signed in as ${esc(session.user?.email || "")}</p>
+    </section>
+    <section class="settings-card">
+      <h2>Usage today</h2>
+      ${row("Questions asked", usage.askCalls)}
+      ${row("Input tokens", usage.inputTokens)}
+      ${row("Output tokens", usage.outputTokens)}
+      ${row("Documents", `${documents.total} total · ${documents.ready} ready${documents.failed ? ` · ${documents.failed} failed` : ""}`)}
+      ${row("Indexed pages / sections", `${documents.pages} pages · ${documents.sections} sections`)}
+    </section>
+    <section class="settings-card">
+      <h2>Limits</h2>
+      ${row("Max PDF size", `${limits.maxUploadMb} MB`)}
+      ${row("Max pages per PDF", limits.maxPdfPages)}
+      ${row("Max documents per workspace", limits.maxDocumentsPerWorkspace)}
+      ${row("Max question length", `${limits.maxQuestionChars} characters`)}
+      ${row("Ask rate limit", `${limits.askRateLimitPerMinute} questions / minute`)}
+    </section>
+    <section class="settings-card danger-card">
+      <h2>Delete account</h2>
+      <p class="settings-sub">Permanently deletes your account, workspace, every document and
+      all indexed content. This cannot be undone. Enter your password to confirm.</p>
+      <form id="delete-form" class="rename-form">
+        <div class="field" style="flex:1;margin:0">
+          <label for="delete-password">Password</label>
+          <input class="input" id="delete-password" type="password" autocomplete="current-password" />
+        </div>
+        <button class="btn btn-danger" type="submit">Delete account</button>
+      </form>
+      <div class="form-error" id="delete-error" style="margin-top:14px"></div>
+    </section>`;
+  document.getElementById("rename-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("ws-name").value.trim();
+    if (!name) return toast("Workspace name can't be empty.", true);
+    try {
+      const { workspace } = await api("/api/auth/workspace", { method: "PATCH", body: { name } });
+      saveSession({ ...session, workspace });
+      toast("Workspace renamed.");
+      route();
+    } catch (err) { toast(err.message, true); }
+  });
+  document.getElementById("delete-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const password = document.getElementById("delete-password").value;
+    const errorEl = document.getElementById("delete-error");
+    if (!password) {
+      errorEl.textContent = "Enter your password to confirm deletion.";
+      errorEl.classList.add("visible");
+      return;
+    }
+    if (!confirm("Delete your account and all documents permanently?")) return;
+    try {
+      await api("/api/auth/me", { method: "DELETE", body: { password } });
+      saveSession(null);
+      toast("Account deleted.");
+      location.hash = "#/";
+      route();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.classList.add("visible");
+    }
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -286,6 +579,9 @@ function formatDate(iso) {
 }
 
 async function renderDocuments() {
+  await loadHealth();
+  const maxMb = health?.limits?.maxUploadMb || 10;
+  const maxPages = health?.limits?.maxPdfPages || 100;
   shell("documents", `
     <div class="page">
       <div class="page-head">
@@ -296,8 +592,9 @@ async function renderDocuments() {
       <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Upload a PDF">
         <div class="dz-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></div>
         <div class="dz-title">Drop a PDF here, or click to browse</div>
-        <div class="dz-sub">PDF only, up to 10 MB. Text-based PDFs work best — scanned images can't be read yet.</div>
+        <div class="dz-sub">PDF only, up to ${maxMb} MB and ${maxPages} pages. Text-based PDFs work best — scanned images can't be read yet.</div>
       </div>
+      <div id="sample-area"></div>
       <input type="file" id="file-input" accept="application/pdf,.pdf" hidden />
       <div class="upload-progress" id="upload-progress">
         <div class="up-row"><span class="up-name" id="up-name"></span><span id="up-status"></span></div>
@@ -350,13 +647,36 @@ async function refreshDocuments() {
 function renderDocList(documents) {
   const area = document.getElementById("doc-area");
   if (!area) return;
+  const sample = documents.find((d) => d.source === "sample");
+  const sampleArea = document.getElementById("sample-area");
+  if (sampleArea) {
+    sampleArea.innerHTML = sample && sample.status === "ready"
+      ? `<div class="sample-card ready">
+           <div><strong>Sample handbook is in your workspace</strong>
+           <p>Try a ready-made question, or ask your own — then delete the sample whenever you like.</p></div>
+           <button class="btn btn-primary" id="sample-ask-btn">Ask the sample</button>
+         </div>`
+      : `<div class="sample-card">
+           <div><strong>New here? Start with the sample handbook</strong>
+           <p>One click adds a five-page restaurant operations handbook (hours, menu, refunds,
+           delivery, staff policies) so you can see a cited answer in under a minute — no PDF needed.</p></div>
+           <button class="btn btn-primary" id="sample-add-btn">Add sample handbook</button>
+         </div>`;
+    document.getElementById("sample-add-btn")?.addEventListener("click", (e) => addSampleAndAsk(e.currentTarget));
+    document.getElementById("sample-ask-btn")?.addEventListener("click", () => {
+      sessionStorage.setItem("docuask.sampleQuestions", "1");
+      location.hash = "#/ask";
+      route();
+    });
+  }
   if (documents.length === 0) {
     area.innerHTML = `
       <div class="empty-state">
         <h3>No documents yet</h3>
-        <p>DocuAsk answers only from what you upload. Add your first PDF above, then ask it anything.</p>
+        <p>DocuAsk answers only from what you upload. Add the sample above for an instant
+        demo, or upload your first PDF, then ask it anything.</p>
         <div class="steps">
-          <div class="step"><div class="step-num">1</div><strong>Upload a PDF</strong><span>Policy, menu, SOP — anything written down</span></div>
+          <div class="step"><div class="step-num">1</div><strong>Add a document</strong><span>Sample handbook, or your own PDF</span></div>
           <div class="step"><div class="step-num">2</div><strong>Wait for “Ready”</strong><span>Usually a few seconds</span></div>
           <div class="step"><div class="step-num">3</div><strong>Ask a question</strong><span>Answers cite document and page</span></div>
         </div>
@@ -364,27 +684,54 @@ function renderDocList(documents) {
     return;
   }
   const readyCount = documents.filter((d) => d.status === "ready").length;
+  const totalPages = documents.reduce((s, d) => s + (d.pageCount || 0), 0);
+  const totalSections = documents.reduce((s, d) => s + (d.chunkCount || 0), 0);
+  const failedCount = documents.filter((d) => d.status === "failed").length;
   area.innerHTML = `
-    <h2 class="doc-section-title">Your documents <span class="count">${documents.length} total · ${readyCount} ready to answer</span></h2>
-    <div class="doc-list">
+    <div class="stat-row">
+      <div class="stat"><strong>${documents.length}</strong><span>documents</span></div>
+      <div class="stat"><strong>${readyCount}</strong><span>ready to answer</span></div>
+      <div class="stat"><strong>${totalPages}</strong><span>pages indexed</span></div>
+      <div class="stat"><strong>${totalSections}</strong><span>searchable sections</span></div>
+      ${failedCount ? `<div class="stat stat-bad"><strong>${failedCount}</strong><span>failed</span></div>` : ""}
+    </div>
+    <div class="doc-list-head">
+      <h2 class="doc-section-title" style="margin:0">Your documents</h2>
+      ${documents.length > 3 ? `<input class="input doc-search" id="doc-search" type="search" placeholder="Filter by name…" aria-label="Filter documents by name" />` : ""}
+    </div>
+    <div class="doc-list" id="doc-list">
       ${documents.map((d) => `
-        <div class="doc-row">
+        <div class="doc-row" data-doc-name="${esc(d.name.toLowerCase())}">
           <div class="doc-icon">PDF</div>
           <div class="doc-meta">
-            <div class="doc-name" title="${esc(d.name)}">${esc(d.name)}</div>
+            <div class="doc-name" title="${esc(d.name)}">${esc(d.name)}
+              ${d.source === "sample" ? `<span class="source-badge">Sample</span>` : ""}</div>
             <div class="doc-sub">${[
               d.pageCount ? `${d.pageCount} page${d.pageCount === 1 ? "" : "s"}` : null,
               d.status === "ready" ? `${d.chunkCount} searchable sections` : null,
+              formatBytes(d.sizeBytes),
               formatDate(d.createdAt),
             ].filter(Boolean).join(" · ")}</div>
-            ${d.status === "failed" && d.error ? `<div class="doc-error">${esc(d.error)}</div>` : ""}
+            ${d.status === "failed" && d.error ? `<div class="doc-error">${esc(d.error)} Delete it and upload a fixed copy to retry.</div>` : ""}
+            ${d.status === "processing" || d.status === "uploaded" ? `<div class="doc-sub">Reading and indexing — this usually takes a few seconds…</div>` : ""}
           </div>
           ${statusBadge(d.status)}
           <button class="btn btn-danger-ghost" data-delete="${esc(d.id)}" data-name="${esc(d.name)}">Delete</button>
         </div>`).join("")}
     </div>
+    <p class="doc-none-match" id="doc-none-match" hidden>No documents match that filter.</p>
     ${readyCount > 0 ? `<p style="margin-top:20px;font-size:14px;color:var(--muted)">Ready when you are — <a href="#/ask">ask your documents a question →</a></p>` : ""}
   `;
+  document.getElementById("doc-search")?.addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    let visible = 0;
+    area.querySelectorAll(".doc-row").forEach((row) => {
+      const show = !q || row.dataset.docName.includes(q);
+      row.style.display = show ? "" : "none";
+      if (show) visible += 1;
+    });
+    document.getElementById("doc-none-match").hidden = visible > 0;
+  });
   area.querySelectorAll("[data-delete]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!confirm(`Delete “${btn.dataset.name}”? Its content will no longer be used in answers.`)) return;
@@ -407,8 +754,13 @@ function uploadFile(file) {
     toast("Only PDF files are supported.", true);
     return;
   }
-  if (file.size > 10 * 1024 * 1024) {
-    toast("That PDF is larger than 10 MB.", true);
+  const maxBytes = (health?.limits?.maxUploadMb || 10) * 1024 * 1024;
+  if (file.size > maxBytes) {
+    toast(`That PDF is larger than ${health?.limits?.maxUploadMb || 10} MB. Compress or split it and try again.`, true);
+    return;
+  }
+  if (file.size === 0) {
+    toast("That file is empty. Choose a PDF with content.", true);
     return;
   }
   const wrap = document.getElementById("upload-progress");
@@ -448,6 +800,7 @@ function uploadFile(file) {
       route();
     } else {
       toast(data?.error?.message || `Upload failed (${xhr.status})`, true);
+      await refreshDocuments(); // failed uploads appear in the list with the reason
     }
   });
   xhr.addEventListener("error", () => {
@@ -460,18 +813,15 @@ function uploadFile(file) {
 /* ------------------------------------------------------------------ */
 /* Ask view                                                            */
 /* ------------------------------------------------------------------ */
-const EXAMPLE_QUESTIONS = [
-  "What is the refund policy?",
-  "What are the opening hours?",
-  "How do I escalate a complaint?",
-];
-
 async function renderAsk() {
   shell("ask", `
     <div class="chat-page">
       <div class="chat-head">
-        <h1>Ask your documents</h1>
-        <p>Answers come only from your uploaded PDFs, with citations you can check.</p>
+        <div>
+          <h1>Ask your documents</h1>
+          <p>Answers come only from your uploaded PDFs, with citations you can check.</p>
+        </div>
+        <button class="btn btn-ghost" id="clear-chat-btn" hidden>Clear chat</button>
       </div>
       <div class="chat-scroll" id="chat-scroll">
         <p style="color:var(--muted);text-align:center;padding-top:30px">Checking your documents…</p>
@@ -494,8 +844,10 @@ async function renderAsk() {
   const textarea = document.getElementById("question");
   const sendBtn = document.getElementById("send-btn");
   let readyDocs = [];
+  let allDocs = [];
   try {
     const { documents } = await api("/api/documents");
+    allDocs = documents;
     readyDocs = documents.filter((d) => d.status === "ready");
   } catch (err) {
     scroll.innerHTML = `<div class="empty-state"><h3>Couldn't load your documents</h3><p>${esc(err.message)}</p></div>`;
@@ -510,8 +862,11 @@ async function renderAsk() {
         <h3>Nothing to ask yet</h3>
         <p>DocuAsk answers only from your documents, and none are ready yet.
         Upload a PDF first — it takes a few seconds to become searchable.</p>
-        <p style="margin-top:20px"><a class="btn btn-primary" href="#/documents">Upload a PDF</a></p>
+        <p style="margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+          <button class="btn btn-primary" id="ask-sample-btn">Add sample handbook &amp; ask</button>
+          <a class="btn btn-ghost" href="#/documents">Upload a PDF</a></p>
       </div>`;
+    document.getElementById("ask-sample-btn")?.addEventListener("click", (e) => addSampleAndAsk(e.currentTarget));
     textarea.disabled = true;
     textarea.placeholder = "Upload a document first…";
     sendBtn.disabled = true;
@@ -524,8 +879,12 @@ async function renderAsk() {
       <p>Searching ${readyDocs.length} ready document${readyDocs.length === 1 ? "" : "s"} in
       ${esc(session.workspace?.name || "your workspace")}. Try one of these, or ask your own:</p>
       <div class="example-questions">
-        ${EXAMPLE_QUESTIONS.map((q) => `<button type="button" class="example-q" data-q="${esc(q)}"><span>${esc(q)}</span><span class="arrow">→</span></button>`).join("")}
+        ${(readyDocs.some((d) => d.source === "sample") ? SAMPLE_QUESTIONS : GENERIC_QUESTIONS)
+          .map((q) => `<button type="button" class="example-q" data-q="${esc(q)}"><span>${esc(q)}</span><span class="arrow">→</span></button>`).join("")}
       </div>
+      ${readyDocs.some((d) => d.source === "sample")
+        ? `<p class="chat-empty-note">These questions are for the sample handbook. Try one that isn't
+           covered — like “Explain quantum entanglement” — to see an honest refusal.</p>` : ""}
     </div>`;
   scroll.querySelectorAll(".example-q").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -533,6 +892,25 @@ async function renderAsk() {
       document.getElementById("composer").requestSubmit();
     });
   });
+
+  const historyKey = `docuask.chat.${session.workspace?.id || "ws"}`;
+  const clearBtn = document.getElementById("clear-chat-btn");
+  const savedChat = sessionStorage.getItem(historyKey);
+  if (savedChat) {
+    document.getElementById("chat-empty")?.remove();
+    scroll.insertAdjacentHTML("beforeend", savedChat);
+    scroll.querySelectorAll(".msg-assistant").forEach((card) => wireCitations(card));
+    clearBtn.hidden = false;
+    scrollChatToBottom(scroll);
+  }
+  clearBtn.addEventListener("click", () => {
+    sessionStorage.removeItem(historyKey);
+    route();
+  });
+  window.__docuaskSaveChat = () => {
+    const html = [...scroll.querySelectorAll(".msg")].map((m) => m.outerHTML).join("");
+    if (html) { sessionStorage.setItem(historyKey, html); clearBtn.hidden = false; }
+  };
 
   textarea.addEventListener("input", () => {
     document.getElementById("char-count").textContent = `${textarea.value.length} / ${MAX_QUESTION_CHARS}`;
@@ -588,6 +966,7 @@ async function ask(question, scroll, sendBtn, textarea) {
     sendBtn.disabled = false;
     scrollChatToBottom(scroll);
     refreshUsage();
+    window.__docuaskSaveChat?.();
     textarea.focus();
   }
 }
@@ -620,12 +999,13 @@ function renderAnswer(result) {
     </button>`).join("");
   const panels = citations.map((c) => `
     <div class="snippet-panel" data-panel="${c.ref}">
-      <div class="snip-head">${esc(c.documentName)}${c.pageNumber ? ` <span>· page ${c.pageNumber}</span>` : ""}</div>
+      <div class="snip-head">${esc(c.documentName)}${c.pageNumber ? ` <span>· page ${c.pageNumber}</span>` : ""}${typeof c.score === "number" ? ` <span>· relevance ${Math.round(c.score * 100)}%</span>` : ""}</div>
       <div class="snip-body">${esc(c.snippet)}</div>
     </div>`).join("");
   return `
   <div class="msg msg-assistant"><div class="answer-card">
     <div class="answer-text">${answerHtml}</div>
+    <div class="answer-actions"><button type="button" class="copy-btn" data-copy>Copy answer</button></div>
     ${citations.length ? `
     <div class="citations">
       <div class="citations-label">Sources — click to see the exact text</div>
@@ -637,6 +1017,14 @@ function renderAnswer(result) {
 
 function wireCitations(cardEl) {
   if (!cardEl) return;
+  cardEl.querySelector("[data-copy]")?.addEventListener("click", async (e) => {
+    const text = cardEl.querySelector(".answer-text")?.innerText || "";
+    try {
+      await navigator.clipboard.writeText(text);
+      e.currentTarget.textContent = "Copied";
+      setTimeout(() => { e.currentTarget.textContent = "Copy answer"; }, 1600);
+    } catch { toast("Copy failed — select the text manually.", true); }
+  });
   cardEl.querySelectorAll("[data-ref]").forEach((el) => {
     el.addEventListener("click", () => {
       const panel = cardEl.querySelector(`[data-panel="${el.dataset.ref}"]`);

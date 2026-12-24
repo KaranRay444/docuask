@@ -36,9 +36,14 @@ CREATE TABLE IF NOT EXISTS documents (
   page_count   INTEGER,
   chunk_count  INTEGER NOT NULL DEFAULT 0,
   error        TEXT,
+  size_bytes   BIGINT,
+  source       TEXT NOT NULL DEFAULT 'upload' CHECK (source IN ('upload', 'sample')),
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS size_bytes BIGINT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'upload';
 
 CREATE INDEX IF NOT EXISTS idx_documents_workspace ON documents(workspace_id, created_at DESC);
 

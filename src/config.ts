@@ -15,6 +15,8 @@ export interface AppConfig {
   askRateLimitPerMinute: number;
   maxQuestionChars: number;
   maxUploadBytes: number;
+  maxPdfPages: number;
+  maxDocumentsPerWorkspace: number;
   /**
    * DOCUASK_DEMO_MODE=1: run with in-memory repositories when no
    * DATABASE_URL is set, so the UI can be demoed end to end without a
@@ -60,6 +62,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     askRateLimitPerMinute: intFromEnv(env, "ASK_RATE_LIMIT_PER_MINUTE", 20),
     maxQuestionChars: intFromEnv(env, "MAX_QUESTION_CHARS", 500),
     maxUploadBytes: intFromEnv(env, "MAX_UPLOAD_MB", 10) * 1024 * 1024,
+    maxPdfPages: intFromEnv(env, "MAX_PDF_PAGES", 100),
+    maxDocumentsPerWorkspace: intFromEnv(env, "MAX_DOCUMENTS_PER_WORKSPACE", 50),
     demoMode: ["1", "true", "yes"].includes((env.DOCUASK_DEMO_MODE ?? "").trim().toLowerCase()),
   };
 }

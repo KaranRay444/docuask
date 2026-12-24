@@ -16,6 +16,7 @@ export const badRequest = (message: string) => new HttpError(400, "bad_request",
 export const unauthorized = (message = "Authentication required") =>
   new HttpError(401, "unauthorized", message);
 export const notFound = (message = "Not found") => new HttpError(404, "not_found", message);
+export const payloadTooLarge = (message: string) => new HttpError(413, "file_too_large", message);
 export const conflict = (message: string) => new HttpError(409, "conflict", message);
 export const tooManyRequests = (message = "Rate limit exceeded") =>
   new HttpError(429, "rate_limited", message);

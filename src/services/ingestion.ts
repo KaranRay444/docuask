@@ -1,6 +1,6 @@
 import pdfParse from "pdf-parse";
 import type { AppConfig } from "../config";
-import { badRequest } from "../errors";
+import { badRequest, payloadTooLarge } from "../errors";
 import type { AiProviders } from "../providers";
 import type { DocumentRecord, Repositories } from "../repositories";
 import { chunkPages } from "./chunking";
@@ -14,7 +14,31 @@ export interface ExtractedPage {
  * Extract text page by page so chunks (and therefore citations) can point
  * at a page number. pdf-parse exposes this through its pagerender hook.
  */
-export async function extractPdfPages(buffer: Buffer): Promise<ExtractedPage[]> {
+/** Map a pdf.js failure to a message a user can act on. Exported for tests. */
+export function pdfReadErrorMessage(err: unknown): string {
+  const detail = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? "");
+  if (/password|encrypted|decrypt/i.test(detail)) {
+    return "This PDF is password-protected. Remove the password and upload it again.";
+  }
+  return "Could not read this PDF. It may be corrupt or not a real PDF file.";
+}
+
+export interface ExtractOptions {
+  maxPages?: number;
+}
+
+export async function extractPdfPages(
+  buffer: Buffer,
+  options: ExtractOptions = {},
+): Promise<ExtractedPage[]> {
+  if (buffer.length === 0) {
+    throw badRequest("That file is empty. Choose a PDF with content and try again.");
+  }
+  // Cheap magic-byte check before handing bytes to the parser: a renamed
+  // text/image file gets a clear message instead of a parser error.
+  if (!buffer.subarray(0, 1024).includes("%PDF-")) {
+    throw badRequest("That file is not a PDF. Only PDF documents are supported.");
+  }
   const pages: ExtractedPage[] = [];
   let pageNumber = 0;
   // pdf-parse/pdf.js reads the underlying ArrayBuffer and ignores
@@ -42,8 +66,15 @@ export async function extractPdfPages(buffer: Buffer): Promise<ExtractedPage[]> 
         return text;
       },
     });
-  } catch {
-    throw badRequest("Could not read this PDF. It may be corrupt or password-protected.");
+  } catch (err) {
+    if (err instanceof Error && err.name === "HttpError") throw err;
+    throw badRequest(pdfReadErrorMessage(err));
+  }
+  const maxPages = options.maxPages;
+  if (maxPages && pageNumber > maxPages) {
+    throw payloadTooLarge(
+      `This PDF has ${pageNumber} pages, over the ${maxPages}-page limit. Split it into smaller PDFs and upload those.`,
+    );
   }
   return pages.filter((page) => page.text.length > 0);
 }
@@ -66,7 +97,7 @@ export async function ingestDocument(
   await repos.updateDocumentStatus(workspaceId, document.id, "processing");
   try {
     if (pages.length === 0) {
-      throw badRequest("No readable text found in this PDF (scanned images need OCR, not supported yet).");
+      throw badRequest("No readable text found in this PDF. Scanned or image-only PDFs need OCR, which is not supported yet — try a text-based PDF.");
     }
     const chunks = chunkPages(pages, {
       sizeChars: cfg.chunkSizeChars,

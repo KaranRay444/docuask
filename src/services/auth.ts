@@ -71,6 +71,19 @@ export async function login(
   };
 }
 
+export async function deleteAccount(
+  repos: Repositories,
+  userId: string,
+  email: string,
+  password: string,
+): Promise<void> {
+  const user = await repos.findUserByEmail(email.trim().toLowerCase());
+  if (!user || user.id !== userId || !(await bcrypt.compare(password, user.passwordHash))) {
+    throw unauthorized("Password does not match. Account not deleted.");
+  }
+  await repos.deleteUser(userId);
+}
+
 export function signToken(cfg: AppConfig, ctx: AuthContext): string {
   return jwt.sign(
     { sub: ctx.userId, workspaceId: ctx.workspaceId, email: ctx.email },

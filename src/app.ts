@@ -32,6 +32,13 @@ export function createApp(deps: AppDeps = {}): Express {
   const rateLimiter = new RateLimiter(cfg.askRateLimitPerMinute);
 
   const app = express();
+  app.disable("x-powered-by");
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    next();
+  });
   app.use(cors());
   app.use(express.json({ limit: "1mb" }));
 
@@ -57,6 +64,13 @@ export function createApp(deps: AppDeps = {}): Express {
       ai: providers.live ? "live" : "fake provider (no GEMINI_API_KEY)",
       generationModel: cfg.geminiModel,
       embeddingModel: cfg.geminiEmbeddingModel,
+      limits: {
+        maxUploadMb: Math.round(cfg.maxUploadBytes / (1024 * 1024)),
+        maxPdfPages: cfg.maxPdfPages,
+        maxDocumentsPerWorkspace: cfg.maxDocumentsPerWorkspace,
+        maxQuestionChars: cfg.maxQuestionChars,
+        askRateLimitPerMinute: cfg.askRateLimitPerMinute,
+      },
     });
   });
 
