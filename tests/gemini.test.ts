@@ -101,8 +101,35 @@ describe("GeminiGenerationProvider", () => {
     const fetchFn = vi.fn(async () => {
       throw new Error("socket hang up");
     });
-    const provider = new GeminiGenerationProvider("k", "m", fetchFn as never);
+    const provider = new GeminiGenerationProvider("k", "m", fetchFn as never, async () => {});
     await expect(provider.generate("p")).rejects.toThrow(/network error/);
+    expect(fetchFn).toHaveBeenCalledTimes(3); // retried before giving up
+  });
+
+  it("retries upstream 503 overload and then succeeds", async () => {
+    let calls = 0;
+    const fetchFn = vi.fn(async () => {
+      calls++;
+      if (calls < 3) return new Response("high demand", { status: 503 });
+      return new Response(JSON.stringify({ outputs: [{ type: "text", text: "recovered" }] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    const provider = new GeminiGenerationProvider("k", "m", fetchFn as never, async () => {});
+    const result = await provider.generate("p");
+    expect(result.text).toBe("recovered");
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("surfaces persistent 503 overload as service_unavailable, not a 500", async () => {
+    const fetchFn = vi.fn(async () => new Response("high demand", { status: 503 }));
+    const provider = new GeminiGenerationProvider("k", "m", fetchFn as never, async () => {});
+    await expect(provider.generate("p")).rejects.toMatchObject({
+      status: 503,
+      code: "service_unavailable",
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -1,3 +1,4 @@
+import { serviceUnavailable } from "../errors";
 import type { EmbeddingProvider, GenerationProvider, GenerationResult } from "./types";
 
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta";
@@ -105,26 +106,68 @@ export function parseInteractionsResponse(data: unknown): GenerationResult {
   };
 }
 
+type SleepFn = (ms: number) => Promise<void>;
+const defaultSleep: SleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Upstream Gemini overload (429/503 "high demand") is transient, so retry
+ * a couple of times with backoff before giving up. A persistent overload
+ * surfaces as a clean 503 service_unavailable, not a 500. Non-retryable
+ * statuses keep the plain status error. Response bodies are never echoed:
+ * they can contain request details.
+ */
+async function fetchWithRetry(
+  fetchFn: typeof fetch,
+  url: string,
+  init: RequestInit,
+  label: string,
+  sleepFn: SleepFn,
+): Promise<Response> {
+  const delaysMs = [1_000, 3_000];
+  for (let attempt = 0; ; attempt++) {
+    let response: Response;
+    try {
+      response = await fetchFn(url, init);
+    } catch {
+      if (attempt < delaysMs.length) {
+        await sleepFn(delaysMs[attempt]);
+        continue;
+      }
+      throw serviceUnavailable(`${label} request failed (network error)`);
+    }
+    if (response.ok) return response;
+    const retryable = response.status === 429 || response.status === 503;
+    if (retryable && attempt < delaysMs.length) {
+      await sleepFn(delaysMs[attempt]);
+      continue;
+    }
+    if (retryable) {
+      throw serviceUnavailable(
+        `${label} is temporarily unavailable (upstream status ${response.status}). Please retry in a minute.`,
+      );
+    }
+    throw new Error(`${label} request failed with status ${response.status}`);
+  }
+}
+
 export class GeminiGenerationProvider implements GenerationProvider {
   readonly name = "gemini";
   constructor(
     private readonly apiKey: string,
     private readonly model: string,
     private readonly fetchFn: typeof fetch = fetch,
+    private readonly sleepFn: SleepFn = defaultSleep,
   ) {}
 
   async generate(prompt: string): Promise<GenerationResult> {
     const { url, init } = buildInteractionsRequest(this.apiKey, this.model, prompt);
-    let response: Response;
-    try {
-      response = await this.fetchFn(url, init);
-    } catch {
-      throw new Error("Gemini Interactions API request failed (network error)");
-    }
-    if (!response.ok) {
-      // Do not echo the response body: it can contain request details.
-      throw new Error(`Gemini Interactions API request failed with status ${response.status}`);
-    }
+    const response = await fetchWithRetry(
+      this.fetchFn,
+      url,
+      init,
+      "Gemini Interactions API",
+      this.sleepFn,
+    );
     let data: unknown;
     try {
       data = await response.json();
@@ -142,13 +185,15 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
     private readonly model: string,
     readonly dimensions: number,
     private readonly fetchFn: typeof fetch = fetch,
+    private readonly sleepFn: SleepFn = defaultSleep,
   ) {}
 
   async embed(texts: string[]): Promise<number[][]> {
     if (texts.length === 0) return [];
-    let response: Response;
-    try {
-      response = await this.fetchFn(`${API_BASE}/models/${this.model}:batchEmbedContents`, {
+    const response = await fetchWithRetry(
+      this.fetchFn,
+      `${API_BASE}/models/${this.model}:batchEmbedContents`,
+      {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": this.apiKey },
         body: JSON.stringify({
@@ -158,13 +203,10 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
             outputDimensionality: this.dimensions,
           })),
         }),
-      });
-    } catch {
-      throw new Error("Gemini embedding request failed (network error)");
-    }
-    if (!response.ok) {
-      throw new Error(`Gemini embedding request failed with status ${response.status}`);
-    }
+      },
+      "Gemini embedding",
+      this.sleepFn,
+    );
     const data = (await response.json().catch(() => null)) as {
       embeddings?: { values?: unknown }[];
     } | null;
