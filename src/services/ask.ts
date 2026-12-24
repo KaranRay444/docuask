@@ -52,9 +52,12 @@ export async function askQuestion(
   const generation = await providers.generation.generate(prompt);
   await repos.recordUsage(workspaceId, generation.inputTokens, generation.outputTokens);
 
+  // A model refusal carries no citations: the sources did not support an
+  // answer, so presenting them as evidence would be misleading.
+  const refused = generation.text.trim() === NOT_COVERED_ANSWER;
   return {
     answer: generation.text,
-    citations: toCitations(relevant),
+    citations: refused ? [] : toCitations(relevant),
     generated: true,
   };
 }

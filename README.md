@@ -183,7 +183,7 @@ never echoed back to clients.
 ## Tests and eval
 
 ```bash
-npm test          # 67 tests, no database or API key needed
+npm test          # 68 tests, no database or API key needed
 npm run eval      # retrieval eval over the sample corpus
 ```
 

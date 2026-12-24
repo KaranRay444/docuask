@@ -260,3 +260,27 @@ describe("landing and settings UI", () => {
     expect(css.text).toContain(".sample-card");
   });
 });
+
+describe("model refusal citations", () => {
+  it("strips citations when the model returns the fixed refusal", async () => {
+    const cfg = loadConfig({ JWT_SECRET: "test-secret" });
+    const providers = createProviders(cfg);
+    providers.generation = {
+      name: "stub",
+      generate: async () => ({
+        text: "This is not covered in the uploaded documents.",
+        inputTokens: 10,
+        outputTokens: 5,
+      }),
+    } as typeof providers.generation;
+    const app = createApp({ cfg, repos: new InMemoryRepositories(), providers });
+    const token = await signup(app);
+    await request(app).post("/api/documents/sample").set(auth(token)).send({});
+    const res = await request(app)
+      .post("/api/ask")
+      .set(auth(token))
+      .send({ question: "What time does the kitchen take the last order?" });
+    expect(res.body.answer).toBe("This is not covered in the uploaded documents.");
+    expect(res.body.citations).toEqual([]);
+  });
+});
