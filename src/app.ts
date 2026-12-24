@@ -1,0 +1,73 @@
+import path from "node:path";
+import cors from "cors";
+import express, { type Express } from "express";
+import { config as defaultConfig, type AppConfig } from "./config";
+import { errorHandler } from "./errors";
+import { createProviders, type AiProviders } from "./providers";
+import { InMemoryRepositories, PgRepositories, type Repositories } from "./repositories";
+import { askRouter } from "./routes/ask";
+import { authRouter } from "./routes/auth";
+import { documentsRouter } from "./routes/documents";
+import { RateLimiter } from "./services/rateLimit";
+
+export interface AppDeps {
+  cfg?: AppConfig;
+  repos?: Repositories;
+  providers?: AiProviders;
+}
+
+/**
+ * App factory with injectable dependencies: production wires Postgres +
+ * env-selected AI providers; tests wire in-memory repos + fake providers,
+ * so the full HTTP surface is testable without a database or API key.
+ * DOCUASK_DEMO_MODE=1 (with no DATABASE_URL) also selects the in-memory
+ * repositories so the web UI can be demoed end to end locally.
+ */
+export function createApp(deps: AppDeps = {}): Express {
+  const cfg = deps.cfg ?? defaultConfig;
+  const demoMode = cfg.demoMode && !cfg.databaseUrl;
+  const repos = deps.repos ?? (demoMode ? new InMemoryRepositories() : new PgRepositories());
+  const providers = deps.providers ?? createProviders(cfg);
+  const rateLimiter = new RateLimiter(cfg.askRateLimitPerMinute);
+
+  const app = express();
+  app.use(cors());
+  app.use(express.json({ limit: "1mb" }));
+
+  app.get("/health", (_req, res) => {
+    res.json({
+      status: "ok",
+      database: cfg.databaseUrl
+        ? "configured"
+        : demoMode
+          ? "in-memory (demo mode)"
+          : "not configured",
+      ai: providers.live ? "live" : "fake provider (no GEMINI_API_KEY)",
+      generationModel: cfg.geminiModel,
+      embeddingModel: cfg.geminiEmbeddingModel,
+    });
+  });
+
+  app.use("/api/auth", authRouter(repos, cfg));
+  app.use("/api/documents", documentsRouter(repos, providers, cfg));
+  app.use("/api/ask", askRouter(repos, providers, cfg, rateLimiter));
+
+  // Web UI: static files from public/ (works from both src/ via tsx and
+  // dist/ after build, since both sit one level below the project root).
+  const publicDir = path.join(__dirname, "..", "public");
+  app.use(express.static(publicDir, { index: "index.html", maxAge: "1h" }));
+
+  app.use((req, res, next) => {
+    // SPA fallback for browser routes; API misses stay JSON 404s.
+    if (req.method === "GET" && !req.path.startsWith("/api/") && req.path !== "/health") {
+      res.sendFile(path.join(publicDir, "index.html"));
+      return;
+    }
+    next();
+  });
+  app.use((_req, res) => {
+    res.status(404).json({ error: { code: "not_found", message: "Route not found" } });
+  });
+  app.use(errorHandler);
+  return app;
+}

@@ -1,0 +1,42 @@
+import { Router } from "express";
+import { z } from "zod";
+import type { AppConfig } from "../config";
+import type { Repositories } from "../repositories";
+import { login, signup } from "../services/auth";
+
+const signupSchema = z.object({
+  email: z.string().email().max(254),
+  password: z.string().min(8).max(128),
+  workspaceName: z.string().trim().min(1).max(80).optional(),
+});
+
+const loginSchema = z.object({
+  email: z.string().email().max(254),
+  password: z.string().min(1).max(128),
+});
+
+export function authRouter(repos: Repositories, cfg: AppConfig): Router {
+  const router = Router();
+
+  router.post("/signup", async (req, res, next) => {
+    try {
+      const body = signupSchema.parse(req.body);
+      const result = await signup(repos, cfg, body.email, body.password, body.workspaceName);
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post("/login", async (req, res, next) => {
+    try {
+      const body = loginSchema.parse(req.body);
+      const result = await login(repos, cfg, body.email, body.password);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  return router;
+}
