@@ -9,12 +9,16 @@ import { InMemoryRepositories, PgRepositories, type Repositories } from "./repos
 import { askRouter } from "./routes/ask";
 import { authRouter } from "./routes/auth";
 import { documentsRouter } from "./routes/documents";
+import { googleAuthRouter } from "./routes/googleAuth";
+import { isGoogleConfigured, type FetchFn } from "./services/googleAuth";
 import { RateLimiter } from "./services/rateLimit";
 
 export interface AppDeps {
   cfg?: AppConfig;
   repos?: Repositories;
   providers?: AiProviders;
+  /** Injectable fetch for Google's token/JWKS endpoints (tests mock it). */
+  googleFetch?: FetchFn;
 }
 
 /**
@@ -61,6 +65,7 @@ export function createApp(deps: AppDeps = {}): Express {
     res.json({
       status,
       database,
+      googleAuth: isGoogleConfigured(cfg) ? "configured" : "not configured",
       ai: providers.live ? "live" : "fake provider (no GEMINI_API_KEY)",
       generationModel: cfg.geminiModel,
       embeddingModel: cfg.geminiEmbeddingModel,
@@ -75,6 +80,10 @@ export function createApp(deps: AppDeps = {}): Express {
   });
 
   app.use("/api/auth", authRouter(repos, cfg));
+  // Browser OAuth flow: /auth/google and /auth/google/callback (the
+  // redirect URI registered with Google). Mounted before static/SPA
+  // fallback so it is never swallowed by the web UI shell.
+  app.use("/auth", googleAuthRouter(repos, cfg, deps.googleFetch));
   app.use("/api/documents", documentsRouter(repos, providers, cfg));
   app.use("/api/ask", askRouter(repos, providers, cfg, rateLimiter));
 
@@ -85,7 +94,12 @@ export function createApp(deps: AppDeps = {}): Express {
 
   app.use((req, res, next) => {
     // SPA fallback for browser routes; API misses stay JSON 404s.
-    if (req.method === "GET" && !req.path.startsWith("/api/") && req.path !== "/health") {
+    if (
+      req.method === "GET" &&
+      !req.path.startsWith("/api/") &&
+      !req.path.startsWith("/auth/") &&
+      req.path !== "/health"
+    ) {
       res.sendFile(path.join(publicDir, "index.html"));
       return;
     }

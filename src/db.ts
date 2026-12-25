@@ -3,8 +3,9 @@ import { config } from "./config";
 import { serviceUnavailable } from "./errors";
 
 /**
- * Idempotent schema, identical to migrations/001_init.sql (keep the two in
- * sync). It is embedded because the serverless bundle does not include the
+ * Idempotent schema, identical to migrations/*.sql applied in filename
+ * order (keep them in sync; tests/db.test.ts enforces it). It is embedded
+ * because the serverless bundle does not include the
  * migrations/ directory, and managed Postgres URLs (e.g. Neon via the
  * Vercel integration) are sensitive env vars whose values cannot be read
  * back to run `npm run migrate` from outside. So the app ensures its own
@@ -83,6 +84,13 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   output_tokens BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (workspace_id, day)
 );
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub);
 `;
 
 const pools = new Map<string, Pool>();

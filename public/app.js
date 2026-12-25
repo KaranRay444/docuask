@@ -102,6 +102,42 @@ async function loadHealth() {
 }
 const isDemoAi = () => health && !String(health.ai).startsWith("live");
 
+/* Sign-in methods this deployment offers (Google button shows only when
+   the server has OAuth credentials configured). */
+let authProviders = null;
+async function loadAuthProviders() {
+  if (authProviders) return authProviders;
+  try {
+    authProviders = await api("/api/auth/providers");
+  } catch {
+    authProviders = { emailPassword: true, google: false };
+  }
+  return authProviders;
+}
+
+const googleLogo = `<svg class="google-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>`;
+
+/** "Continue with Google" + divider, or nothing when not configured. */
+function googleAuthHtml(providers) {
+  if (!providers?.google) return "";
+  return `
+    <a class="btn btn-google btn-block" href="/auth/google">${googleLogo}<span>Continue with Google</span></a>
+    <div class="auth-divider" aria-hidden="true"><span>or</span></div>`;
+}
+
+/* Fixed messages for the error codes the OAuth callback redirects with. */
+const AUTH_ERROR_MESSAGES = {
+  google_not_configured: "Google sign-in is not set up on this deployment yet. Use email and password.",
+  google_cancelled: "Google sign-in was cancelled. You can try again, or use email and password.",
+  google_unverified: "Your Google account email is not verified, so it can't be used to sign in. Verify it with Google, or use email and password.",
+  google_conflict: "This email is already linked to a different Google account. Sign in with your password instead.",
+  google_failed: "Google sign-in didn't complete. Please try again, or use email and password.",
+};
+function authErrorHtml(code) {
+  const message = AUTH_ERROR_MESSAGES[code];
+  return message ? `<div class="form-error visible">${esc(message)}</div>` : "";
+}
+
 const brandMark = `<span class="brand-mark"><svg viewBox="0 0 32 32" fill="none"><path d="M10 6h8l4 4v16H10z" stroke="white" stroke-width="2.2"/><path d="M13.5 15h5M13.5 19.5h5" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg></span>`;
 const brand = `<span class="brand">${brandMark}DocuAsk</span>`;
 
@@ -112,21 +148,25 @@ function route() {
   clearInterval(pollTimer);
   pollTimer = null;
   const hash = location.hash || "#/";
-  if (["#how", "#features", "#sample"].includes(hash)) {
-    const target = document.getElementById(hash.slice(1));
+  // Hash routes may carry a query (e.g. #/login?auth_error=google_failed
+  // after a Google sign-in attempt); route on the path part only.
+  const [hashPath, hashQuery = ""] = hash.split("?");
+  const query = new URLSearchParams(hashQuery);
+  if (["#how", "#features", "#sample"].includes(hashPath)) {
+    const target = document.getElementById(hashPath.slice(1));
     if (target) { target.scrollIntoView({ behavior: "smooth" }); return; }
     renderLanding().then(() =>
-      document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: "smooth" }));
+      document.getElementById(hashPath.slice(1))?.scrollIntoView({ behavior: "smooth" }));
     return;
   }
-  if (hash === "#/" || hash === "#" || hash === "") return renderLanding();
+  if (hashPath === "#/" || hashPath === "#" || hashPath === "") return renderLanding();
   if (!session) {
-    if (hash === "#/signup") return renderSignup();
-    return renderLogin();
+    if (hashPath === "#/signup") return renderSignup();
+    return renderLogin(query.get("auth_error"));
   }
-  if (hash === "#/documents") return renderDocuments();
-  if (hash === "#/settings") return renderSettings();
-  if (hash === "#/login" || hash === "#/signup") { location.hash = "#/ask"; return; }
+  if (hashPath === "#/documents") return renderDocuments();
+  if (hashPath === "#/settings") return renderSettings();
+  if (hashPath === "#/login" || hashPath === "#/signup") { location.hash = "#/ask"; return; }
   return renderAsk();
 }
 window.addEventListener("hashchange", route);
@@ -305,12 +345,15 @@ function authLayout(cardHtml) {
   });
 }
 
-function renderLogin() {
+async function renderLogin(authError) {
+  const providers = await loadAuthProviders();
   authLayout(`
     <a href="#/" class="back-home">← Back to home</a>
     <span class="mobile-brand">${brand}</span>
     <h2>Welcome back</h2>
     <p class="sub">Log in to your DocuAsk workspace.</p>
+    ${authErrorHtml(authError)}
+    ${googleAuthHtml(providers)}
     <div class="form-error" id="form-error"></div>
     <form id="login-form" novalidate>
       <div class="field">
@@ -337,12 +380,14 @@ function renderLogin() {
   });
 }
 
-function renderSignup() {
+async function renderSignup() {
+  const providers = await loadAuthProviders();
   authLayout(`
     <a href="#/" class="back-home">← Back to home</a>
     <span class="mobile-brand">${brand}</span>
     <h2>Create your workspace</h2>
     <p class="sub">Add the sample handbook in one click, or upload your first PDF — either way, under a minute.</p>
+    ${googleAuthHtml(providers)}
     <div class="form-error" id="form-error"></div>
     <form id="signup-form" novalidate>
       <div class="field">
@@ -488,6 +533,9 @@ async function renderSettings() {
     return;
   }
   const { usage, limits, documents } = data;
+  // Google-only accounts have no password; older sessions predate the
+  // flag and belong to password accounts.
+  const hasPassword = session.user?.hasPassword !== false;
   const row = (k, v) => `<div class="kv-row"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`;
   area.innerHTML = `
     <section class="settings-card">
@@ -499,7 +547,7 @@ async function renderSettings() {
         </div>
         <button class="btn btn-primary" type="submit">Save</button>
       </form>
-      <p class="settings-sub">Signed in as ${esc(session.user?.email || "")}</p>
+      <p class="settings-sub">Signed in as ${esc(session.user?.name ? `${session.user.name} · ` : "")}${esc(session.user?.email || "")}</p>
     </section>
     <section class="settings-card">
       <h2>Usage today</h2>
@@ -520,11 +568,15 @@ async function renderSettings() {
     <section class="settings-card danger-card">
       <h2>Delete account</h2>
       <p class="settings-sub">Permanently deletes your account, workspace, every document and
-      all indexed content. This cannot be undone. Enter your password to confirm.</p>
+      all indexed content. This cannot be undone. ${hasPassword
+        ? "Enter your password to confirm."
+        : "Type your account email to confirm."}</p>
       <form id="delete-form" class="rename-form">
         <div class="field" style="flex:1;margin:0">
-          <label for="delete-password">Password</label>
-          <input class="input" id="delete-password" type="password" autocomplete="current-password" />
+          <label for="delete-confirm">${hasPassword ? "Password" : "Account email"}</label>
+          <input class="input" id="delete-confirm" type="${hasPassword ? "password" : "email"}"
+            autocomplete="${hasPassword ? "current-password" : "email"}"
+            placeholder="${hasPassword ? "" : esc(session.user?.email || "")}" />
         </div>
         <button class="btn btn-danger" type="submit">Delete account</button>
       </form>
@@ -543,16 +595,21 @@ async function renderSettings() {
   });
   document.getElementById("delete-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const password = document.getElementById("delete-password").value;
+    const confirmation = document.getElementById("delete-confirm").value.trim();
     const errorEl = document.getElementById("delete-error");
-    if (!password) {
-      errorEl.textContent = "Enter your password to confirm deletion.";
+    if (!confirmation) {
+      errorEl.textContent = hasPassword
+        ? "Enter your password to confirm deletion."
+        : "Type your account email to confirm deletion.";
       errorEl.classList.add("visible");
       return;
     }
     if (!confirm("Delete your account and all documents permanently?")) return;
     try {
-      await api("/api/auth/me", { method: "DELETE", body: { password } });
+      await api("/api/auth/me", {
+        method: "DELETE",
+        body: hasPassword ? { password: confirmation } : { confirmEmail: confirmation },
+      });
       saveSession(null);
       toast("Account deleted.");
       location.hash = "#/";

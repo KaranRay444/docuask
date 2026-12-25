@@ -4,6 +4,7 @@ import type { AppConfig } from "../config";
 import type { Repositories } from "../repositories";
 import { requireAuth } from "../middleware/auth";
 import { deleteAccount, login, signup } from "../services/auth";
+import { isGoogleConfigured } from "../services/googleAuth";
 
 const signupSchema = z.object({
   email: z.string().email().max(254),
@@ -18,6 +19,12 @@ const loginSchema = z.object({
 
 export function authRouter(repos: Repositories, cfg: AppConfig): Router {
   const router = Router();
+
+  // Which sign-in methods this deployment offers, so the UI only shows
+  // the Google button when the OAuth credentials are actually set.
+  router.get("/providers", (_req, res) => {
+    res.json({ emailPassword: true, google: isGoogleConfigured(cfg) });
+  });
 
   router.post("/signup", async (req, res, next) => {
     try {
@@ -52,8 +59,15 @@ export function authRouter(repos: Repositories, cfg: AppConfig): Router {
 
   router.delete("/me", requireAuth(cfg), async (req, res, next) => {
     try {
-      const { password } = z.object({ password: z.string().min(1).max(128) }).parse(req.body);
-      await deleteAccount(repos, req.auth!.userId, req.auth!.email, password);
+      // Password accounts confirm with their password; Google-only
+      // accounts (no password) confirm by typing their account email.
+      const body = z
+        .object({
+          password: z.string().min(1).max(128).optional(),
+          confirmEmail: z.string().email().max(254).optional(),
+        })
+        .parse(req.body);
+      await deleteAccount(repos, req.auth!.userId, req.auth!.email, body);
       res.status(204).send();
     } catch (err) {
       next(err);

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config";
@@ -12,17 +12,24 @@ describe("embedded schema (self-migration on first DB use)", () => {
     expect(SCHEMA_SQL).toContain("CREATE EXTENSION IF NOT EXISTS vector");
     expect(SCHEMA_SQL).toContain("CREATE EXTENSION IF NOT EXISTS pgcrypto");
     // No destructive or non-idempotent statements may sneak in: this SQL
-    // runs automatically on first database use in production.
-    expect(SCHEMA_SQL.replace(/ON DELETE CASCADE/gi, "")).not.toMatch(
-      /\b(DROP|TRUNCATE|DELETE|UPDATE|INSERT)\b/i,
-    );
+    // runs automatically on first database use in production. The one
+    // allowed DROP is DROP NOT NULL (Google-only accounts have no
+    // password); dropping tables/columns stays forbidden.
+    expect(
+      SCHEMA_SQL.replace(/ON DELETE CASCADE/gi, "").replace(/DROP NOT NULL/gi, ""),
+    ).not.toMatch(/\b(DROP|TRUNCATE|DELETE|UPDATE|INSERT)\b/i);
     for (const match of SCHEMA_SQL.matchAll(/CREATE (?:TABLE|INDEX|EXTENSION)\s+(?!IF NOT EXISTS)/g)) {
       throw new Error(`Non-idempotent CREATE in SCHEMA_SQL: ${match[0]}`);
     }
   });
 
-  it("stays in sync with migrations/001_init.sql", () => {
-    const migration = readFileSync(join(__dirname, "..", "migrations", "001_init.sql"), "utf8");
+  it("stays in sync with migrations/*.sql in filename order", () => {
+    const dir = join(__dirname, "..", "migrations");
+    const migration = readdirSync(dir)
+      .filter((f) => f.endsWith(".sql"))
+      .sort()
+      .map((f) => readFileSync(join(dir, f), "utf8"))
+      .join("\n");
     const normalize = (sql: string) =>
       sql
         .split("\n")

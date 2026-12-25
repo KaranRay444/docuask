@@ -23,6 +23,21 @@ export interface AppConfig {
    * database. Data is lost on restart; never enable in production.
    */
   demoMode: boolean;
+  /**
+   * Google OAuth ("Continue with Google"). All three come from the
+   * deployment environment; when the client id/secret are absent the
+   * Google button is hidden and email/password auth works as before.
+   */
+  googleClientId: string | null;
+  googleClientSecret: string | null;
+  /**
+   * Exact OAuth redirect URI registered in Google Cloud Console, e.g.
+   * https://docuask.karanrajbhar.in/auth/google/callback. When unset it
+   * is derived from APP_BASE_URL, else from the incoming request origin.
+   */
+  googleRedirectUri: string | null;
+  /** Public base URL of this deployment (APP_BASE_URL), no trailing slash. */
+  appBaseUrl: string | null;
 }
 
 function intFromEnv(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -65,6 +80,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxPdfPages: intFromEnv(env, "MAX_PDF_PAGES", 100),
     maxDocumentsPerWorkspace: intFromEnv(env, "MAX_DOCUMENTS_PER_WORKSPACE", 50),
     demoMode: ["1", "true", "yes"].includes((env.DOCUASK_DEMO_MODE ?? "").trim().toLowerCase()),
+    googleClientId: env.GOOGLE_CLIENT_ID?.trim() || null,
+    googleClientSecret: env.GOOGLE_CLIENT_SECRET?.trim() || null,
+    googleRedirectUri: env.GOOGLE_REDIRECT_URI?.trim() || null,
+    appBaseUrl: (env.APP_BASE_URL?.trim() || env.PUBLIC_BASE_URL?.trim() || "").replace(/\/+$/, "") || null,
   };
 }
 

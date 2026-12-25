@@ -63,6 +63,9 @@ Authenticated routes need `Authorization: Bearer <token>`.
 | GET | `/health` | Status, DB/AI configuration, model names |
 | POST | `/api/auth/signup` | Create account + workspace, returns JWT |
 | POST | `/api/auth/login` | Log in, returns JWT |
+| GET | `/api/auth/providers` | Which sign-in methods are configured (`{ emailPassword, google }`) |
+| GET | `/auth/google` | Start "Continue with Google" (302 to Google) |
+| GET | `/auth/google/callback` | Google OAuth redirect URI; signs in, hands session to the UI |
 | POST | `/api/documents` | Upload a PDF (multipart field `file`), ingests it |
 | POST | `/api/documents/sample` | Add the built-in sample handbook (idempotent per workspace) |
 | GET | `/api/documents` | List workspace documents |
@@ -71,7 +74,7 @@ Authenticated routes need `Authorization: Bearer <token>`.
 | POST | `/api/ask` | `{ "question": "..." }` -> answer + citations |
 | GET | `/api/ask/usage` | Today's usage, configured limits, and document counts |
 | PATCH | `/api/auth/workspace` | Rename the workspace |
-| DELETE | `/api/auth/me` | Delete account + workspace + documents (password-confirmed) |
+| DELETE | `/api/auth/me` | Delete account + workspace + documents (password-confirmed; Google-only accounts confirm by typing their email) |
 
 Document status moves `uploaded -> processing -> ready` (or `failed` with an
 error message). Ingestion currently runs inside the upload request —
@@ -99,7 +102,9 @@ one stylesheet, one vanilla-JS SPA with hash routing — no build step):
 
 - **Landing** (`#/`) — value proposition, how it works, an illustrative cited
   answer from the sample handbook, feature/limit summary and sample CTA.
-- **Auth** (`#/login`, `#/signup`) — wired to the JWT endpoints; the session
+- **Auth** (`#/login`, `#/signup`) — email/password wired to the JWT
+  endpoints, plus a **Continue with Google** button (shown only when the
+  server has Google OAuth credentials configured — see below); the session
   (token, user, workspace) is kept in `localStorage`, expired sessions are
   bounced back to login, and logged-out users cannot reach app views.
 - **Documents** (`#/documents`) — one-click sample handbook card, drag-and-drop
@@ -172,6 +177,66 @@ including cosine ranking); data is lost on restart. It only activates when
 | `MAX_PDF_PAGES` | `100` | Maximum pages per PDF |
 | `MAX_DOCUMENTS_PER_WORKSPACE` | `50` | Maximum documents per workspace |
 | `DOCUASK_DEMO_MODE` | — | `1` = in-memory data for local UI demo (only without `DATABASE_URL`) |
+| `GOOGLE_CLIENT_ID` | — | Google OAuth web client ID; with the secret, enables "Continue with Google" |
+| `GOOGLE_CLIENT_SECRET` | — | Google OAuth client secret. Deployment environment only; never commit it |
+| `GOOGLE_REDIRECT_URI` | derived | Exact OAuth redirect URI registered in Google Cloud Console (see below) |
+| `APP_BASE_URL` | — | Public base URL, used to derive the redirect URI when `GOOGLE_REDIRECT_URI` is unset |
+
+### Continue with Google (optional)
+
+Email/password sign-in always works. To also offer Google sign-in:
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and pick
+   (or create) a project.
+2. Go to **APIs & Services → OAuth consent screen**. Choose **External**,
+   set the app name (DocuAsk), support email and developer contact email,
+   add the scopes `openid`, `email` and `profile` (the defaults), then
+   **Publish app** so any Google account can sign in (while the app is in
+   "Testing", only listed test users can).
+3. Go to **APIs & Services → Credentials → Create credentials → OAuth
+   client ID**. Application type: **Web application**. Name it e.g.
+   `DocuAsk web`.
+4. Under **Authorized redirect URIs** add exactly:
+
+   ```
+   https://docuask.karanrajbhar.in/auth/google/callback
+   ```
+
+   For local development you may add a second one:
+   `http://localhost:4000/auth/google/callback`. No JavaScript origins are
+   needed — the flow is fully server-side.
+5. Copy the **Client ID** and **Client secret** into the deployment
+   environment (e.g. Vercel → Project → Settings → Environment Variables,
+   Production), then redeploy:
+
+   ```
+   GOOGLE_CLIENT_ID=<client id>.apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=<client secret>
+   GOOGLE_REDIRECT_URI=https://docuask.karanrajbhar.in/auth/google/callback
+   APP_BASE_URL=https://docuask.karanrajbhar.in
+   ```
+
+   `GOOGLE_REDIRECT_URI` must match step 4 character for character. The
+   secret belongs in the deployment environment only — never in the repo.
+
+How it behaves once configured (authorization-code flow with `state`
+CSRF protection, PKCE and `nonce`; the id_token signature is verified
+against Google's JWKS before anything is trusted):
+
+- **New email** → a passwordless account + default workspace is created
+  (name/avatar from Google), exactly like signup.
+- **Same email as an existing account** → the Google identity is linked
+  to that account. Password, workspace and documents are kept, so both
+  sign-in methods land in the same workspace. Linking requires Google to
+  report the email as verified; an unverified Google email is refused,
+  and an email already linked to a different Google account is refused
+  rather than re-linked.
+- The session issued is the same JWT as password login. Google-only
+  accounts delete themselves from Settings by typing their email
+  (password accounts still confirm with their password).
+- **Not configured** (either credential missing) → the Google button is
+  hidden, `/health` reports `googleAuth: "not configured"`, and
+  `/auth/google` redirects back to login with a friendly message.
 
 Generation calls the Interactions API
 (`POST https://generativelanguage.googleapis.com/v1beta/interactions`,
@@ -183,7 +248,7 @@ never echoed back to clients.
 ## Tests and eval
 
 ```bash
-npm test          # 68 tests, no database or API key needed
+npm test          # 81 tests, no database or API key needed
 npm run eval      # retrieval eval over the sample corpus
 ```
 
@@ -194,7 +259,11 @@ flow), auth, PDF upload ingestion, the sample handbook flow (add, idempotency,
 cited answer, refusal, delete/re-add), ingestion errors (corrupt, renamed
 non-PDF, empty/scanned, password-protected message mapping), size/page/document
 limits, usage+limits reporting, workspace rename and account deletion, the
-no-context refusal, rate limiting, landing/settings UI markers, static UI
+no-context refusal, rate limiting, Google sign-in (mocked token/JWKS
+endpoints with real RS256 id_tokens: new-account creation, existing-email
+linking preserving data, unverified-email and different-account refusal,
+state/cookie tampering, bad signature/audience/nonce/expiry, and the
+unconfigured state), landing/settings UI markers, static UI
 serving with SPA fallback (API misses stay JSON 404s), and demo mode wiring. The repository interface has an in-memory implementation with the
 same semantics as Postgres — including cosine ranking — so the HTTP surface
 is tested end to end offline.

@@ -17,7 +17,21 @@ export type DocumentStatus = "uploaded" | "processing" | "ready" | "failed";
 export interface UserRecord {
   id: string;
   email: string;
-  passwordHash: string;
+  /** Null for Google-only accounts (no password was ever set). */
+  passwordHash: string | null;
+  /** Display name from Google profile, when linked. */
+  name: string | null;
+  avatarUrl: string | null;
+  /** Google account id (`sub` claim) once linked; null otherwise. */
+  googleSub: string | null;
+  emailVerified: boolean;
+}
+
+/** Profile fields captured from a verified Google id_token. */
+export interface GoogleProfileFields {
+  googleSub: string;
+  name: string | null;
+  avatarUrl: string | null;
 }
 
 export interface WorkspaceRecord {
@@ -63,7 +77,16 @@ export interface UsageRecord {
 
 export interface Repositories {
   createUserWithWorkspace(email: string, passwordHash: string, workspaceName: string): Promise<{ user: UserRecord; workspace: WorkspaceRecord }>;
+  /** Google sign-up: passwordless user (email already verified by Google) + default workspace. */
+  createGoogleUserWithWorkspace(email: string, profile: GoogleProfileFields, workspaceName: string): Promise<{ user: UserRecord; workspace: WorkspaceRecord }>;
   findUserByEmail(email: string): Promise<UserRecord | null>;
+  findUserByGoogleSub(googleSub: string): Promise<UserRecord | null>;
+  /**
+   * Link a Google identity to an existing account (same verified email),
+   * refreshing name/avatar and marking the email verified. The account,
+   * its password and its workspace are untouched.
+   */
+  linkGoogleAccount(userId: string, profile: GoogleProfileFields): Promise<UserRecord | null>;
   findWorkspaceByOwner(ownerId: string): Promise<WorkspaceRecord | null>;
   renameWorkspace(ownerId: string, name: string): Promise<WorkspaceRecord | null>;
   deleteUser(userId: string): Promise<boolean>;
@@ -162,15 +185,39 @@ function mapDocument(row: DocumentRow): DocumentRecord {
   };
 }
 
+interface UserRow {
+  id: string;
+  email: string;
+  password_hash: string | null;
+  name: string | null;
+  avatar_url: string | null;
+  google_sub: string | null;
+  email_verified: boolean | null;
+}
+
+const USER_COLUMNS = "id, email, password_hash, name, avatar_url, google_sub, email_verified";
+
+function mapUser(row: UserRow): UserRecord {
+  return {
+    id: row.id,
+    email: row.email,
+    passwordHash: row.password_hash,
+    name: row.name ?? null,
+    avatarUrl: row.avatar_url ?? null,
+    googleSub: row.google_sub ?? null,
+    emailVerified: row.email_verified === true,
+  };
+}
+
 export class PgRepositories implements Repositories {
   async createUserWithWorkspace(email: string, passwordHash: string, workspaceName: string) {
     return withTransaction(async (client) => {
       const userResult = await client.query(
         `INSERT INTO users (email, password_hash) VALUES ($1, $2)
-         RETURNING id, email, password_hash`,
+         RETURNING ${USER_COLUMNS}`,
         [email, passwordHash],
       );
-      const userRow = userResult.rows[0];
+      const userRow = userResult.rows[0] as UserRow;
       const workspaceResult = await client.query(
         `INSERT INTO workspaces (owner_id, name) VALUES ($1, $2)
          RETURNING id, owner_id, name`,
@@ -178,19 +225,56 @@ export class PgRepositories implements Repositories {
       );
       const workspaceRow = workspaceResult.rows[0];
       return {
-        user: { id: userRow.id, email: userRow.email, passwordHash: userRow.password_hash },
+        user: mapUser(userRow),
+        workspace: { id: workspaceRow.id, ownerId: workspaceRow.owner_id, name: workspaceRow.name },
+      };
+    });
+  }
+
+  async createGoogleUserWithWorkspace(email: string, profile: GoogleProfileFields, workspaceName: string) {
+    return withTransaction(async (client) => {
+      const userResult = await client.query(
+        `INSERT INTO users (email, password_hash, name, avatar_url, google_sub, email_verified)
+         VALUES ($1, NULL, $2, $3, $4, TRUE)
+         RETURNING ${USER_COLUMNS}`,
+        [email, profile.name, profile.avatarUrl, profile.googleSub],
+      );
+      const userRow = userResult.rows[0] as UserRow;
+      const workspaceResult = await client.query(
+        `INSERT INTO workspaces (owner_id, name) VALUES ($1, $2)
+         RETURNING id, owner_id, name`,
+        [userRow.id, workspaceName],
+      );
+      const workspaceRow = workspaceResult.rows[0];
+      return {
+        user: mapUser(userRow),
         workspace: { id: workspaceRow.id, ownerId: workspaceRow.owner_id, name: workspaceRow.name },
       };
     });
   }
 
   async findUserByEmail(email: string): Promise<UserRecord | null> {
-    const rows = await query<{ id: string; email: string; password_hash: string }>(
-      `SELECT id, email, password_hash FROM users WHERE email = $1`,
-      [email],
+    const rows = await query<UserRow>(`SELECT ${USER_COLUMNS} FROM users WHERE email = $1`, [email]);
+    return rows[0] ? mapUser(rows[0]) : null;
+  }
+
+  async findUserByGoogleSub(googleSub: string): Promise<UserRecord | null> {
+    const rows = await query<UserRow>(`SELECT ${USER_COLUMNS} FROM users WHERE google_sub = $1`, [googleSub]);
+    return rows[0] ? mapUser(rows[0]) : null;
+  }
+
+  async linkGoogleAccount(userId: string, profile: GoogleProfileFields): Promise<UserRecord | null> {
+    const rows = await query<UserRow>(
+      `UPDATE users
+       SET google_sub = $2,
+           name = COALESCE($3, name),
+           avatar_url = COALESCE($4, avatar_url),
+           email_verified = TRUE
+       WHERE id = $1
+       RETURNING ${USER_COLUMNS}`,
+      [userId, profile.googleSub, profile.name, profile.avatarUrl],
     );
-    const row = rows[0];
-    return row ? { id: row.id, email: row.email, passwordHash: row.password_hash } : null;
+    return rows[0] ? mapUser(rows[0]) : null;
   }
 
   async findWorkspaceByOwner(ownerId: string): Promise<WorkspaceRecord | null> {
@@ -385,15 +469,61 @@ export class InMemoryRepositories implements Repositories {
     if (this.users.some((u) => u.email === email)) {
       throw Object.assign(new Error("duplicate email"), { code: "23505" });
     }
-    const user: UserRecord = { id: randomUUID(), email, passwordHash };
+    const user: UserRecord = {
+      id: randomUUID(),
+      email,
+      passwordHash,
+      name: null,
+      avatarUrl: null,
+      googleSub: null,
+      emailVerified: false,
+    };
     const workspace: WorkspaceRecord = { id: randomUUID(), ownerId: user.id, name: workspaceName };
     this.users.push(user);
     this.workspaces.push(workspace);
-    return { user, workspace };
+    return { user: { ...user }, workspace: { ...workspace } };
+  }
+
+  async createGoogleUserWithWorkspace(email: string, profile: GoogleProfileFields, workspaceName: string) {
+    if (this.users.some((u) => u.email === email || u.googleSub === profile.googleSub)) {
+      throw Object.assign(new Error("duplicate email or google account"), { code: "23505" });
+    }
+    const user: UserRecord = {
+      id: randomUUID(),
+      email,
+      passwordHash: null,
+      name: profile.name,
+      avatarUrl: profile.avatarUrl,
+      googleSub: profile.googleSub,
+      emailVerified: true,
+    };
+    const workspace: WorkspaceRecord = { id: randomUUID(), ownerId: user.id, name: workspaceName };
+    this.users.push(user);
+    this.workspaces.push(workspace);
+    return { user: { ...user }, workspace: { ...workspace } };
   }
 
   async findUserByEmail(email: string): Promise<UserRecord | null> {
-    return this.users.find((u) => u.email === email) ?? null;
+    const user = this.users.find((u) => u.email === email);
+    return user ? { ...user } : null;
+  }
+
+  async findUserByGoogleSub(googleSub: string): Promise<UserRecord | null> {
+    const user = this.users.find((u) => u.googleSub === googleSub);
+    return user ? { ...user } : null;
+  }
+
+  async linkGoogleAccount(userId: string, profile: GoogleProfileFields): Promise<UserRecord | null> {
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) return null;
+    if (this.users.some((u) => u.id !== userId && u.googleSub === profile.googleSub)) {
+      throw Object.assign(new Error("google account already linked"), { code: "23505" });
+    }
+    user.googleSub = profile.googleSub;
+    if (profile.name) user.name = profile.name;
+    if (profile.avatarUrl) user.avatarUrl = profile.avatarUrl;
+    user.emailVerified = true;
+    return { ...user };
   }
 
   async findWorkspaceByOwner(ownerId: string): Promise<WorkspaceRecord | null> {
